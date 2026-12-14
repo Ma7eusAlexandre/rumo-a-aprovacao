@@ -6,7 +6,6 @@ const conteudo = document.getElementById('conteudo');
 const ui = {
   abertos: new Set(),          // matérias abertas no edital
   filtroStatus: 'todos',
-  fimSessao: null,             // sessão do cronômetro aguardando confirmação
   revisando: null,             // tópico com o formulário de revisão aberto
   periodo: 30,
   erros: { materia: '', motivo: '', revisados: false },
@@ -19,7 +18,7 @@ function fmtData(iso) { const [a, m, d] = iso.split('-'); return d + '/' + m + '
 function fmtCrono(ms) { const s = Math.floor(ms / 1000), z = n => String(n).padStart(2, '0'); return z(Math.floor(s / 3600)) + ':' + z(Math.floor(s / 60) % 60) + ':' + z(s % 60); }
 function pct(x) { return Math.round(x) + '%'; }
 function plural(n, um, varios) { return n + ' ' + (n === 1 ? um : varios); }
-function persistir() { salvar(E); atualizarBadge(); }
+function persistir() { if (!salvar(E)) toast('Não consegui salvar: o armazenamento do navegador está cheio. Faça um backup.'); atualizarBadge(); }
 function toast(msg) { const t = document.getElementById('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('on'), 2600); }
 function corStatus(s) { return 'var(--s' + s + ')'; }
 function quando(iso) {
@@ -46,8 +45,9 @@ function camposMateriaTopico(mid, tid) {
 function rota() { const [nome, q] = (location.hash.slice(1) || 'inicio').split('?'); return { nome, params: new URLSearchParams(q || '') }; }
 function render() {
   const r = rota();
-  const v = TELAS[r.nome] ? r.nome : 'inicio';
-  conteudo.innerHTML = TELAS[v](r.params);
+  const v = Object.prototype.hasOwnProperty.call(TELAS, r.nome) ? r.nome : 'inicio';
+  try { conteudo.innerHTML = TELAS[v](r.params); }
+  catch (e) { console.error(e); conteudo.innerHTML = '<div class="card"><h2>Algo deu errado nesta tela.</h2><p class="suave">Tente outra aba. Se continuar, restaure um backup em Ajustes.</p></div>'; }
   document.querySelectorAll('[data-aba]').forEach(a => a.classList.toggle('ativo', a.dataset.aba === v));
   atualizarCrono();
 }
@@ -135,12 +135,12 @@ TELAS.edital = () => {
       <option value="revisar"${f === 'revisar' ? ' selected' : ''}>Só com revisão vencida</option></select></label></div>`;
   let bloco = null;
   for (const m of ed.materias) {
-    if (m.bloco !== bloco) { bloco = m.bloco; html += `<h2 style="margin-top:20px">${esc(ed.blocos[bloco])}</h2>`; }
     const tops = m.topicos.filter(t => {
       const d = tpLer(E, t.id);
       return f === 'todos' || (f === 'revisar' ? d.proxima && d.proxima <= hoje() : String(d.status) === f);
     });
     if (!tops.length && f !== 'todos') continue;
+    if (m.bloco !== bloco) { bloco = m.bloco; html += `<h2 style="margin-top:20px">${esc(ed.blocos[bloco])}</h2>`; }
     const prog = progressoMateria(E, m), ac = acertoMateria(E, m.id);
     const aberto = ui.abertos.has(m.id) || f !== 'todos';
     html += `<details class="materia" data-materia="${m.id}"${aberto ? ' open' : ''}>
@@ -170,8 +170,8 @@ TELAS.estudar = (params) => {
   const tipo = c ? c.tipo : 'teoria';
   let html = `<div class="cab"><div><h1>Estudar</h1><p class="suave">Use o cronômetro ou lance uma sessão manualmente.</p></div></div>`;
 
-  if (ui.fimSessao) {
-    const s = ui.fimSessao;
+  if (E.fimSessao) {
+    const s = E.fimSessao;
     html += `<div class="card destaque"><h2>✅ Sessão encerrada: ${fmtMin(s.minutos)}</h2>
       <form data-form="fim-sessao"><div class="campos">
         <label>Minutos<input type="number" name="minutos" min="0" value="${s.minutos}"></label>
@@ -364,12 +364,12 @@ const ACOES = {
   'crono-pausar'() { const c = E.cronometro; c.acumulado += Date.now() - c.inicio; c.rodando = false; persistir(); render(); },
   'crono-continuar'() { Object.assign(E.cronometro, dadosCrono(), { inicio: Date.now(), rodando: true }); persistir(); render(); },
   'crono-finalizar'() {
-    const c = E.cronometro, d = dadosCrono();
-    ui.fimSessao = { ...d, minutos: Math.max(1, Math.round(cronoMs(E) / 60000)) };
+    const c = E.cronometro, d = document.querySelector('[data-form="crono"]') ? dadosCrono() : c;
+    E.fimSessao = { materiaId: d.materiaId, topicoId: d.topicoId, tipo: d.tipo, minutos: Math.max(1, Math.round(cronoMs(E) / 60000)) };
     E.cronometro = null; persistir(); render();
   },
   'crono-descartar'() { if (confirm('Descartar o tempo do cronômetro?')) { E.cronometro = null; persistir(); render(); } },
-  'descartar-fim'() { ui.fimSessao = null; render(); },
+  'descartar-fim'() { E.fimSessao = null; persistir(); render(); },
   'apagar-sessao'(el) {
     if (!confirm('Apagar esta sessão? (a etapa do tópico não volta atrás)')) return;
     E.sessoes = E.sessoes.filter(s => s.id !== el.dataset.id); persistir(); render();
@@ -386,7 +386,7 @@ const ACOES = {
   },
   zerar() {
     if (!confirm('Apagar TODOS os dados (sessões, progresso, erros, simulados)? Isso não pode ser desfeito.')) return;
-    E = estadoInicial(); persistir(); location.hash = '#inicio'; render(); toast('Dados apagados.');
+    E = estadoInicial(); persistir(); aplicarTema(); location.hash = '#inicio'; render(); toast('Dados apagados.');
   },
 };
 
@@ -409,7 +409,7 @@ const MUDANCAS = {
       const d = JSON.parse(txt);
       if (!d || d.versao !== 1 || !Array.isArray(d.sessoes)) throw new Error('formato');
       if (!confirm('Substituir os dados atuais pelos do backup?')) return;
-      localStorage.setItem(CHAVE, JSON.stringify(d)); E = carregar(); persistir(); render(); toast('Backup restaurado!');
+      localStorage.setItem(CHAVE, JSON.stringify(d)); E = carregar(); persistir(); aplicarTema(); render(); toast('Backup restaurado!');
     }).catch(() => toast('Arquivo de backup inválido.'));
   },
 };
@@ -428,10 +428,9 @@ const FORMS = {
   },
   'fim-sessao'(d) {
     if (!avisarAcerto(d.questoes, d.acertos)) return;
-    const s = { ...ui.fimSessao, minutos: d.minutos, questoes: d.questoes, acertos: d.acertos, obs: d.obs };
-    delete s.alarme;
+    const s = { ...E.fimSessao, minutos: d.minutos, questoes: d.questoes, acertos: d.acertos, obs: d.obs };
     const dias = registrarSessao(E, s);
-    ui.fimSessao = null; persistir(); render();
+    E.fimSessao = null; persistir(); render();
     toast('Sessão salva!' + (dias ? ' Próxima revisão em ' + plural(dias, 'dia', 'dias') + '.' : ''));
   },
   'sessao-manual'(d, form) {

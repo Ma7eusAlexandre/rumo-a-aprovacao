@@ -32,19 +32,64 @@ function estadoInicial() {
     topicos: {},    // progresso por tópico
     sessoes: [], erros: [], simulados: [],
     cronometro: null,
+    fimSessao: null,  // sessão do cronômetro encerrada, aguardando confirmação
   };
 }
 function carregar() {
   try {
     const s = JSON.parse(localStorage.getItem(CHAVE));
-    if (s && s.versao === 1) {
-      const base = estadoInicial();
-      return Object.assign(base, s, { perfil: Object.assign(base.perfil, s.perfil) });
-    }
+    if (s && s.versao === 1) return normalizar(s);
   } catch (e) { /* dados corrompidos: começa do zero */ }
   return estadoInicial();
 }
-function salvar(E) { localStorage.setItem(CHAVE, JSON.stringify(E)); }
+
+/* Garante que os dados (inclusive de um backup importado) têm o formato certo e só valores seguros. */
+function normalizar(s) {
+  const E = estadoInicial();
+  const data = v => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : '');
+  const num = (v, min, max) => Math.min(max, Math.max(min, Math.round(+v) || 0));
+  const txt = v => (typeof v === 'string' ? v : '');
+  const lista = v => (Array.isArray(v) ? v.filter(x => x && typeof x === 'object') : []);
+  const p = s.perfil || {};
+  E.perfil = {
+    nome: txt(p.nome), editalId: EDITAIS[p.editalId] ? p.editalId : 'prf', dataProva: data(p.dataProva),
+    metaHoras: num(p.metaHoras, 0, 100) || 15, tema: ['claro', 'escuro'].includes(p.tema) ? p.tema : '',
+  };
+  for (const [k, v] of Object.entries(s.pesos || {})) E.pesos[k] = num(v, 0, 200);
+  for (const [k, t] of Object.entries(s.topicos || {})) {
+    if (!t || typeof t !== 'object') continue;
+    E.topicos[k] = {
+      status: num(t.status, 0, 5), nivel: num(t.nivel, 0, INTERVALOS.length - 1), proxima: data(t.proxima) || null,
+      revisoes: lista(t.revisoes).map(r => ({ data: data(r.data) || hoje(), pct: num(r.pct, 0, 100) })), notas: txt(t.notas),
+    };
+  }
+  E.sessoes = lista(s.sessoes).filter(x => data(x.data)).map(x => ({
+    id: txt(x.id) || uid(), data: x.data, materiaId: txt(x.materiaId), topicoId: txt(x.topicoId),
+    tipo: TIPOS[x.tipo] ? x.tipo : 'teoria', minutos: num(x.minutos, 0, 1440),
+    questoes: num(x.questoes, 0, 10000), acertos: Math.min(num(x.acertos, 0, 10000), num(x.questoes, 0, 10000)), obs: txt(x.obs),
+  }));
+  E.erros = lista(s.erros).map(x => ({
+    id: txt(x.id) || uid(), data: data(x.data) || hoje(), materiaId: txt(x.materiaId), topicoId: txt(x.topicoId),
+    motivo: MOTIVOS[x.motivo] ? x.motivo : 'nao_sabia', questao: txt(x.questao), aprendi: txt(x.aprendi), revisado: !!x.revisado,
+  }));
+  E.simulados = lista(s.simulados).filter(x => data(x.data)).map(x => {
+    const itens = {};
+    for (const [k, v] of Object.entries(x.itens || {})) if (v) itens[k] = { c: num(v.c, 0, 500), e: num(v.e, 0, 500) };
+    return { id: txt(x.id) || uid(), nome: txt(x.nome), data: x.data, corte: x.corte == null || x.corte === '' ? null : +x.corte || 0, itens };
+  });
+  const c = s.cronometro;
+  E.cronometro = c && typeof c === 'object' && +c.inicio > 0 ? {
+    materiaId: txt(c.materiaId), topicoId: txt(c.topicoId), tipo: TIPOS[c.tipo] ? c.tipo : 'teoria',
+    alarme: num(c.alarme, 0, 600), inicio: +c.inicio, acumulado: Math.max(0, +c.acumulado || 0), rodando: !!c.rodando, avisado: !!c.avisado,
+  } : null;
+  const f = s.fimSessao;
+  E.fimSessao = f && typeof f === 'object' ? { materiaId: txt(f.materiaId), topicoId: txt(f.topicoId), tipo: TIPOS[f.tipo] ? f.tipo : 'teoria', minutos: num(f.minutos, 0, 1440) } : null;
+  return E;
+}
+function salvar(E) {
+  try { localStorage.setItem(CHAVE, JSON.stringify(E)); return true; }
+  catch (e) { return false; }
+}
 
 /* ---------- edital ---------- */
 function edital(E) { return EDITAIS[E.perfil.editalId] || EDITAIS.prf; }
@@ -71,7 +116,9 @@ function registrarSessao(E, s) {
   if (s.tipo === 'teoria' || s.tipo === 'leiseca') { if (t.status < 1) t.status = 1; agendarPrimeira(t, s.data); }
   if (s.tipo === 'questoes') { if (t.status < 2) t.status = 2; agendarPrimeira(t, s.data); }
   if (s.tipo === 'revisao') {
-    const p = s.questoes > 0 ? s.acertos / s.questoes * 100 : (s.autoavaliacao ?? 70);
+    // Sem questões e sem autoavaliação não dá para medir: conta como estudo, sem mexer no agendamento.
+    if (!(s.questoes > 0) && s.autoavaliacao == null) { if (t.status < 1) t.status = 1; agendarPrimeira(t, s.data); return null; }
+    const p = s.questoes > 0 ? s.acertos / s.questoes * 100 : s.autoavaliacao;
     return concluirRevisao(E, s.topicoId, p, s.data);
   }
   return null;
