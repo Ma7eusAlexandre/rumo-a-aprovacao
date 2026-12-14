@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0F172A">
+  <title>Rumo à Aprovação — controle de estudos</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎯</text></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400..800&display=swap">
+  <link rel="stylesheet" href="css/estilo.css">
+  <script>/* tema antes de desenhar, para não piscar */
+    try { var t = ((JSON.parse(localStorage.getItem('plataforma-estudos-v1')) || {}).perfil || {}).tema;
+      if (t !== 'claro' && t !== 'escuro') t = matchMedia('(prefers-color-scheme: light)').matches ? 'claro' : 'escuro';
+      document.documentElement.dataset.tema = t; } catch (e) {}</script>
+</head>
+<body>
+  <div id="app">
+    <nav id="nav" aria-label="Menu principal">
+      <div class="marca"><span>🎯</span><span>Rumo à Aprovação</span></div>
+      <a href="#inicio" data-aba="inicio"><span class="ic">🏠</span><span>Início</span></a>
+      <a href="#edital" data-aba="edital"><span class="ic">📋</span><span>Edital</span></a>
+      <a href="#estudar" data-aba="estudar"><span class="ic">⏱️</span><span>Estudar</span></a>
+      <a href="#revisoes" data-aba="revisoes"><span class="ic">🔁</span><span>Revisões</span><b id="badge-rev" class="badge" hidden></b></a>
+      <a href="#erros" data-aba="erros"><span class="ic">📕</span><span>Erros</span></a>
+      <a href="#simulados" data-aba="simulados"><span class="ic">📝</span><span>Simulados</span></a>
+      <a href="#estatisticas" data-aba="estatisticas"><span class="ic">📊</span><span>Números</span></a>
+      <a href="#config" data-aba="config"><span class="ic">⚙️</span><span>Ajustes</span></a>
+    </nav>
+    <main>
+      <a id="pilula-crono" href="#estudar" hidden>⏱️ <span data-crono></span></a>
+      <div id="conteudo"></div>
+    </main>
+  </div>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <script src="js/editais.js"></script>
+  <script src="js/dados.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
