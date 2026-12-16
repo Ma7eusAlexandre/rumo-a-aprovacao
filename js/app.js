@@ -9,6 +9,9 @@ const ui = {
   revisando: null,             // tópico com o formulário de revisão aberto
   periodo: 30,
   erros: { materia: '', motivo: '', revisados: false },
+  previa: null,                // edital colado, antes de salvar
+  importacao: null,            // lista colada da planilha, antes de aplicar
+  comuns: 'todos',             // filtro da lista de assuntos em comum
 };
 
 /* ---------- utilidades ---------- */
@@ -29,10 +32,18 @@ function quando(iso) {
 }
 function lerForm(form) { return Object.fromEntries(new FormData(form).entries()); }
 
-function optsMaterias(sel) { return edital(E).materias.map(m => `<option value="${m.id}"${m.id === sel ? ' selected' : ''}>${esc(m.nome)}</option>`).join(''); }
+function optsMaterias(sel) { const m0 = sel && materia(E, sel); return (m0 ? editalPorId(E, m0.editalId) || edital(E) : edital(E)).materias.map(m => `<option value="${m.id}"${m.id === sel ? ' selected' : ''}>${esc(m.nome)}</option>`).join(''); }
 function optsTopicos(mid, sel) {
   const m = materia(E, mid); if (!m) return '';
   return '<option value="">— matéria em geral —</option>' + m.topicos.map(t => `<option value="${t.id}"${t.id === sel ? ' selected' : ''}>${esc(t.nome)}</option>`).join('');
+}
+function nomeEdital(id) { const ed = editalPorId(E, id); return ed ? ed.curto : '?'; }
+// Selo "🔗 PF" mostrando em que outros editais o mesmo assunto aparece.
+function seloComum(tid) {
+  const outros = ligacoes(E, tid).map(l => topicoInfo(E, l.id)).filter(Boolean);
+  if (!outros.length) return '';
+  const titulo = 'Também cai em: ' + outros.map(o => o.edital.curto + ' — ' + o.topico.nome).join(' | ');
+  return `<span class="chip comum" title="${esc(titulo)}">🔗 ${esc([...new Set(outros.map(o => o.edital.curto))].join(', '))}</span>`;
 }
 function optsObj(obj, sel) { return Object.entries(obj).map(([k, v]) => `<option value="${k}"${k === sel ? ' selected' : ''}>${esc(v)}</option>`).join(''); }
 function camposMateriaTopico(mid, tid) {
@@ -123,32 +134,41 @@ function linhaSessao(s) {
   const m = materia(E, s.materiaId), t = s.topicoId && topicoInfo(E, s.topicoId);
   return `<li><div class="info"><div class="titulo">${esc(t ? t.topico.nome : m ? m.nome : '—')}</div>
     <div class="suave peq">${fmtData(s.data)} · ${esc(m ? m.nome : '')} · ${TIPOS[s.tipo] || s.tipo} · ${fmtMin(s.minutos)}${s.questoes ? ` · ${s.acertos}/${s.questoes} (${pct(s.acertos / s.questoes * 100)})` : ''}</div></div>
-    <button class="icone-btn" data-acao="apagar-sessao" data-id="${s.id}" title="Apagar sessão">🗑️</button></li>`;
+    <button class="icone-btn" data-acao="apagar-sessao" data-id="${esc(s.id)}" title="Apagar sessão">🗑️</button></li>`;
 }
 
 /* ---------- Edital ---------- */
 TELAS.edital = () => {
   const ed = edital(E), f = ui.filtroStatus;
+  const seguidos = editaisSeguidos(E);
   let html = `<div class="cab"><div><h1>Edital verticalizado</h1><p class="suave peq">${esc(ed.aviso)}</p></div>
+    <div class="acoes" style="align-items:flex-end">
+    ${seguidos.length > 1 ? `<label style="min-width:200px">Edital<select data-acao="trocar-edital">${seguidos.map(x => `<option value="${x.id}"${x.id === ed.id ? ' selected' : ''}>${esc(x.nome)}</option>`).join('')}</select></label>` : ''}
     <label style="min-width:200px">Mostrar<select data-acao="filtro-status">
       <option value="todos">Todos os tópicos</option>${STATUS.map((s, i) => `<option value="${i}"${String(i) === f ? ' selected' : ''}>Só “${s}”</option>`).join('')}
-      <option value="revisar"${f === 'revisar' ? ' selected' : ''}>Só com revisão vencida</option></select></label></div>`;
+      <option value="revisar"${f === 'revisar' ? ' selected' : ''}>Só com revisão vencida</option>
+      ${seguidos.length > 1 ? `<option value="comum"${f === 'comum' ? ' selected' : ''}>Só os que caem em outro edital</option>` : ''}</select></label></div></div>
+    <p class="suave peq" style="margin:-8px 0 14px">Já estudou um tópico antes de usar o app? Clique em <b>✔</b> para marcar como estudado, como na planilha.
+      ${seguidos.length > 1 ? 'Tópicos com <span class="chip comum">🔗</span> caem também em outro edital: o progresso vale para os dois.' : ''}</p>`;
   let bloco = null;
   for (const m of ed.materias) {
     const tops = m.topicos.filter(t => {
       const d = tpLer(E, t.id);
-      return f === 'todos' || (f === 'revisar' ? d.proxima && d.proxima <= hoje() : String(d.status) === f);
+      if (f === 'todos') return true;
+      if (f === 'revisar') return d.proxima && d.proxima <= hoje();
+      if (f === 'comum') return ligacoes(E, t.id).length > 0;
+      return String(d.status) === f;
     });
     if (!tops.length && f !== 'todos') continue;
-    if (m.bloco !== bloco) { bloco = m.bloco; html += `<h2 style="margin-top:20px">${esc(ed.blocos[bloco])}</h2>`; }
-    const prog = progressoMateria(E, m), ac = acertoMateria(E, m.id);
+    if (m.bloco !== bloco) { bloco = m.bloco; if (ed.blocos[bloco]) html += `<h2 style="margin-top:20px">${esc(ed.blocos[bloco])}</h2>`; }
+    const prog = progressoMateria(E, m), ac = acertoMateria(E, m);
     const aberto = ui.abertos.has(m.id) || f !== 'todos';
     html += `<details class="materia" data-materia="${m.id}"${aberto ? ' open' : ''}>
       <summary><div class="mat-nome">${esc(m.nome)}<small>${m.topicos.length} tópicos · peso ${peso(E, m)} · acerto ${ac ? pct(ac.pct) : '—'}</small></div>
       <div class="barra ok"><i style="width:${prog * 100}%"></i></div><b style="text-align:right">${pct(prog * 100)}</b></summary>`;
     for (const t of tops) {
       const d = tpLer(E, t.id), a = acertoTopico(E, t.id);
-      html += `<div class="topico"><div class="t-nome">${esc(t.nome)}</div>
+      html += `<div class="topico"><div class="t-nome"><button class="marcar ${d.status ? 'on' : ''}" data-acao="ja-estudei" data-id="${t.id}" title="${d.status ? 'Desmarcar (voltar para Não iniciado)' : 'Marcar como já estudado'}">✔</button>${esc(t.nome)} ${seloComum(t.id)}</div>
         <select data-acao="status" data-id="${t.id}" style="--c:${corStatus(d.status)}" aria-label="Etapa de ${esc(t.nome)}">${STATUS.map((s, i) => `<option value="${i}"${i === d.status ? ' selected' : ''}>${s}</option>`).join('')}</select>
         <span class="peq ${a ? '' : 'suave'}" title="Acerto nas questões">${a ? `${pct(a.pct)} <span class="suave">(${a.q})</span>` : 'sem questões'}</span>
         <span>${d.proxima ? quando(d.proxima) : '<span class="suave peq">—</span>'}</span>
@@ -156,7 +176,8 @@ TELAS.edital = () => {
     }
     html += `<div class="mat-rodape">Peso na prova (nº de itens):
       <input type="number" min="0" max="200" value="${peso(E, m)}" data-acao="peso" data-id="${m.id}">
-      <span>Usado para sugerir o que estudar primeiro.</span></div></details>`;
+      <span>Usado para sugerir o que estudar primeiro.</span>
+      <button class="btn peq" data-acao="materia-estudada" data-id="${m.id}" style="margin-left:auto">✔ Marcar matéria toda como estudada</button></div></details>`;
   }
   return html;
 };
@@ -217,7 +238,7 @@ TELAS.revisoes = () => {
   const linha = x => {
     const aberto = ui.revisando === x.topico.id;
     return `<li><div class="info"><div class="titulo">${esc(x.topico.nome)}</div>
-      <div class="suave peq">${esc(x.materia.nome)} · ${STATUS[x.dados.status]} · ${plural(x.dados.revisoes.length, 'revisão feita', 'revisões feitas')}</div></div>
+      <div class="suave peq">${editaisSeguidos(E).length > 1 ? esc(nomeEdital(x.materia.editalId)) + ' · ' : ''}${esc(x.materia.nome)} · ${STATUS[x.dados.status]} · ${plural(x.dados.revisoes.length, 'revisão feita', 'revisões feitas')}</div></div>
       ${quando(x.dados.proxima)}
       ${x.dados.proxima <= h ? `<button class="btn peq ${aberto ? '' : 'pri'}" data-acao="abrir-revisao" data-id="${x.topico.id}">${aberto ? 'Fechar' : 'Revisar'}</button>` : ''}
       ${aberto ? `<form data-form="revisao" data-id="${x.topico.id}" style="flex-basis:100%;margin-top:8px"><div class="campos">
@@ -261,18 +282,18 @@ TELAS.erros = () => {
       return `<li style="align-items:flex-start${e.revisado ? ';opacity:.55' : ''}"><div class="info">
         <div class="suave peq">${fmtData(e.data)} · ${esc(m ? m.nome : '')}${t ? ' · ' + esc(t.topico.nome) : ''} · <span class="chip">${MOTIVOS[e.motivo] || ''}</span></div>
         <p style="margin:6px 0 4px">❌ ${esc(e.questao)}</p><p style="margin:0">✅ <b>${esc(e.aprendi)}</b></p></div>
-        <div class="acoes"><button class="btn peq" data-acao="erro-revisado" data-id="${e.id}">${e.revisado ? 'Desmarcar' : '✔ Revisado'}</button>
-        <button class="icone-btn" data-acao="apagar-erro" data-id="${e.id}" title="Apagar">🗑️</button></div></li>`;
+        <div class="acoes"><button class="btn peq" data-acao="erro-revisado" data-id="${esc(e.id)}">${e.revisado ? 'Desmarcar' : '✔ Revisado'}</button>
+        <button class="icone-btn" data-acao="apagar-erro" data-id="${esc(e.id)}" title="Apagar">🗑️</button></div></li>`;
     }).join('') + '</ul>' : '<p class="vazio">Nenhum erro por aqui.</p>'}</div>`;
 };
 
 /* ---------- Simulados ---------- */
 TELAS.simulados = () => {
   const ed = edital(E);
-  const sims = E.simulados.slice().sort((a, b) => a.data.localeCompare(b.data));
+  const sims = E.simulados.filter(s => s.editalId === ed.id).sort((a, b) => a.data.localeCompare(b.data));
   const notas = sims.map(s => ({ s, n: notaSimulado(E, s) }));
   const max = Math.max(1, ...notas.map(x => Math.abs(x.n.total)), ...sims.map(s => +s.corte || 0));
-  return `<div class="cab"><div><h1>Simulados</h1><p class="suave">Correção estilo ${esc(ed.banca)}: cada certa soma 1, cada errada tira 1, branco não conta.</p></div></div>
+  return `<div class="cab"><div><h1>Simulados — ${esc(ed.curto)}</h1><p class="suave">Correção estilo ${esc(ed.banca)}: cada certa soma 1, cada errada tira 1, branco não conta.</p></div></div>
   <div class="card"><h2>Registrar simulado</h2><form data-form="simulado"><div class="campos">
     <label>Nome<input name="nome" required placeholder="Ex.: Simulado 1 do cursinho"></label>
     <label>Data<input type="date" name="data" value="${hoje()}" required></label>
@@ -288,7 +309,7 @@ TELAS.simulados = () => {
     <ul class="lista" style="margin-top:14px">${notas.slice().reverse().map(({ s, n }) => `<li><div class="info"><div class="titulo">${esc(s.nome)} — nota líquida ${n.total}</div>
       <div class="suave peq">${fmtData(s.data)} · ${Object.entries(n.porBloco).map(([b, v]) => 'Bloco ' + 'I'.repeat(+b) + ': ' + v).join(' · ')}
       ${s.corte ? ` · corte ${s.corte} → <b style="color:${n.total >= +s.corte ? 'var(--ok)' : 'var(--perigo)'}">${n.total >= +s.corte ? 'acima ✔' : 'faltaram ' + (+s.corte - n.total)}</b>` : ''}</div></div>
-      <button class="icone-btn" data-acao="apagar-simulado" data-id="${s.id}" title="Apagar">🗑️</button></li>`).join('')}</ul>`
+      <button class="icone-btn" data-acao="apagar-simulado" data-id="${esc(s.id)}" title="Apagar">🗑️</button></li>`).join('')}</ul>`
     : '<p class="vazio">Nenhum simulado registrado.</p>'}</div>`;
 };
 
@@ -300,7 +321,7 @@ TELAS.estatisticas = () => {
   const min = ss.reduce((a, s) => a + s.minutos, 0);
   const ac = acertoDe(ss);
   const diasEst = new Set(ss.filter(s => s.minutos > 0).map(s => s.data)).size;
-  const porMat = ed.materias.map(m => ({ m, min: minutosEntre(E, de, h, m.id), ac: acertoMateria(E, m.id, de) }));
+  const porMat = ed.materias.map(m => ({ m, min: minutosEntre(E, de, h, m), ac: acertoMateria(E, m, de) }));
   const maxMin = Math.max(1, ...porMat.map(x => x.min));
   const prioridade = ed.materias.map(m => ({ m, p: peso(E, m), dom: dominioMateria(E, m) }))
     .map(x => ({ ...x, score: x.p * (1 - x.dom) })).sort((a, b) => b.score - a.score);
@@ -314,7 +335,7 @@ TELAS.estatisticas = () => {
     cel += `<i data-n="${n}" title="${fmtData(d)}: ${fmtMin(m)}"></i>`;
   }
 
-  return `<div class="cab"><div><h1>Seus números</h1></div>
+  return `<div class="cab"><div><h1>Seus números</h1><p class="suave">Matérias do edital ${esc(ed.curto)}</p></div>
     <label style="min-width:170px">Período<select data-acao="periodo">${[[7, 'Últimos 7 dias'], [30, 'Últimos 30 dias'], [90, 'Últimos 90 dias'], [0, 'Desde o início']].map(([v, n]) => `<option value="${v}"${v === per ? ' selected' : ''}>${n}</option>`).join('')}</select></label></div>
   <div class="grade">
     <div class="card"><div class="rotulo">Horas estudadas</div><div class="num">${fmtMin(min)}</div></div>
@@ -334,17 +355,123 @@ TELAS.estatisticas = () => {
     </tbody></table></div></div>`;
 };
 
+/* ---------- Editais ---------- */
+function progressoEdital(ed) {
+  const c = contagemStatus(E, ed), tot = c.reduce((a, b) => a + b, 0) || 1;
+  return { pct: c.reduce((a, n, i) => a + n * i, 0) / (tot * 5) * 100, vistos: tot - c[0], tot };
+}
+// Tópicos de todos os editais seguidos, sem repetir assunto em comum (o edital em foco primeiro).
+function candidatosImportacao() {
+  const foco = edital(E).id, vistos = new Set();
+  return topicosSeguidos(E)
+    .sort((a, b) => (a.materia.editalId === foco ? 0 : 1) - (b.materia.editalId === foco ? 0 : 1))
+    .filter(x => { const g = grupo(E, x.topico.id); if (vistos.has(g)) return false; vistos.add(g); return true; })
+    .map(x => ({ id: x.topico.id, nome: x.topico.nome, materiaCurta: x.materia.curtoId }));
+}
+
+TELAS.editais = () => {
+  const seg = editaisSeguidos(E), foco = edital(E);
+  const outros = Object.values(editaisDisponiveis(E)).filter(ed => !E.perfil.editais.includes(ed.id));
+  let html = `<div class="cab"><div><h1>Editais</h1><p class="suave">Siga mais de um concurso. Assuntos que caem em mais de um edital são reconhecidos sozinhos, e o que você estuda vale para todos.</p></div></div>`;
+
+  html += `<h2>Meus editais</h2><div class="grade-2">` + seg.map(ed => {
+    const p = progressoEdital(ed);
+    const nComum = todosTopicos(E, ed).filter(x => ligacoes(E, x.topico.id).length).length;
+    const emFoco = ed.id === foco.id;
+    return `<div class="card ${emFoco ? 'destaque' : ''}"><div class="rotulo">${esc(ed.banca || 'Edital')}${emFoco ? ' · em foco' : ''}</div>
+      <h2 style="margin-bottom:6px">${esc(ed.nome)}</h2>
+      <p class="suave peq">${ed.materias.length} matérias · ${p.tot} tópicos · ${p.vistos} já vistos${seg.length > 1 ? ` · <span class="chip comum">🔗 ${nComum} em comum</span>` : ''}</p>
+      <div class="barra ok" style="margin:10px 0"><i style="width:${p.pct}%"></i></div>
+      <div class="acoes">${emFoco ? '<a class="btn peq pri" href="#edital">Abrir edital</a>' : `<button class="btn peq pri" data-acao="focar" data-id="${ed.id}">Colocar em foco</button>`}
+        ${seg.length > 1 ? `<button class="btn peq" data-acao="deixar" data-id="${ed.id}">Deixar de seguir</button>` : ''}
+        ${ed.proprio ? `<button class="btn peq perigo" data-acao="apagar-proprio" data-id="${ed.id}">Apagar</button>` : ''}</div></div>`;
+  }).join('') + `</div>`;
+
+  html += `<div class="card"><h2>➕ Adicionar edital</h2>
+    ${outros.length ? '<ul class="lista">' + outros.map(ed => `<li><div class="info"><div class="titulo">${esc(ed.nome)}</div>
+      <div class="suave peq">${esc(ed.banca)} · ${ed.materias.length} matérias · ${ed.materias.reduce((a, m) => a + m.topicos.length, 0)} tópicos</div></div>
+      <button class="btn peq pri" data-acao="seguir" data-id="${ed.id}">Seguir</button></li>`).join('') + '</ul>' : '<p class="suave">Você já segue todos os editais prontos.</p>'}
+    <details style="margin-top:12px"><summary class="btn peq">📋 Colar outro edital</summary>
+      <form data-form="colar-edital" style="margin-top:12px"><div class="campos">
+        <label>Nome do concurso<input name="nome" required placeholder="Ex.: PC-DF Agente 2025"></label>
+        <label>Banca<input name="banca" placeholder="Ex.: Cebraspe"></label>
+        <label class="inteira">Conteúdo programático (copie do PDF do edital e cole aqui)
+          <textarea name="texto" required style="min-height:160px" placeholder="LÍNGUA PORTUGUESA: 1 Compreensão e interpretação de textos. 2 ... NOÇÕES DE DIREITO ADMINISTRATIVO: 1 ..."></textarea></label>
+      </div><p class="suave peq">Cada matéria começa com o nome em MAIÚSCULAS seguido de dois-pontos, como nos editais do Cebraspe. Os itens numerados viram tópicos.</p>
+      <button class="btn pri">Ler edital</button></form></details>`;
+  if (ui.previa) {
+    const pv = ui.previa;
+    html += `<div class="card destaque" style="margin-top:14px"><h2>Prévia: ${esc(pv.nome)}</h2>
+      <p class="suave peq">${pv.materias.length} matérias · ${pv.materias.reduce((a, m) => a + m.topicos.length, 0)} tópicos. Confira e salve.</p>
+      <ul class="lista">${pv.materias.map(m => `<li><div class="info"><div class="titulo">${esc(m.nome)}</div>
+        <div class="suave peq">${m.topicos.length} tópicos: ${esc(m.topicos.slice(0, 3).join(' · '))}${m.topicos.length > 3 ? ' …' : ''}</div></div></li>`).join('')}</ul>
+      <div class="acoes" style="margin-top:10px"><button class="btn pri" data-acao="salvar-previa">Salvar e seguir este edital</button>
+      <button class="btn" data-acao="cancelar-previa">Cancelar</button></div></div>`;
+  }
+  html += `</div>`;
+
+  if (seg.length > 1) {
+    const g = grupos(E);
+    const filtro = ui.comuns;
+    const pares = g.pares.filter(p => filtro === 'todos' || (filtro === 'parecidos' ? !p.igual && !p.manual : filtro === 'manuais' ? p.manual : p.igual));
+    const estudados = [...g.membros.keys()].filter(k => (E.topicos[k] || {}).status > 0).length;
+    html += `<div class="card"><div class="cab" style="margin-bottom:8px"><div><h2 style="margin:0">🔗 Assuntos em comum (${g.pares.length})</h2>
+      <p class="suave peq">${g.membros.size} assuntos aparecem em mais de um edital; ${estudados} deles você já estudou. Confira os “parecidos”: se não for o mesmo assunto, clique em “Não é o mesmo”.</p></div>
+      <select data-acao="filtro-comuns" style="width:auto">${optsObj({ todos: 'Todos', iguais: 'Texto igual', parecidos: 'Parecidos (conferir)', manuais: 'Ligados por você' }, filtro)}</select></div>
+      ${pares.length ? '<ul class="lista">' + pares.map(p => {
+        const a = topicoInfo(E, p.a), b = topicoInfo(E, p.b);
+        if (!a || !b) return '';
+        const st = tpLer(E, p.a).status;
+        const selo = p.manual ? '<span class="chip">ligado por você</span>' : p.igual ? '<span class="chip ok">igual</span>' : `<span class="chip hoje">parecido ${pct(p.nota * 100)}</span>`;
+        return `<li><div class="info"><div class="peq"><b>${esc(a.edital.curto)}</b> · ${esc(a.topico.nome)}</div>
+          <div class="peq"><b>${esc(b.edital.curto)}</b> · ${esc(b.topico.nome)}</div>
+          <div class="suave peq" style="margin-top:3px">${selo} <span class="chip" style="border-left:4px solid ${corStatus(st)}">${STATUS[st]}</span></div></div>
+          <button class="btn peq" data-acao="desvincular" data-a="${p.a}" data-b="${p.b}">Não é o mesmo</button></li>`;
+      }).join('') + '</ul>' : '<p class="vazio">Nada neste filtro.</p>'}
+      ${E.desvinculos.length ? `<p class="suave peq" style="margin-top:10px">${plural(E.desvinculos.length, 'par separado', 'pares separados')} por você. <button class="btn peq" data-acao="refazer-vinculos">Desfazer separações</button></p>` : ''}
+      <details style="margin-top:12px"><summary class="btn peq">Ligar dois tópicos à mão</summary>
+        <form data-form="vincular" style="margin-top:12px"><div class="campos">
+          ${['a', 'b'].map((campo, i) => `<label>${i ? 'Outro edital' : 'Tópico'}<select name="${campo}" required>${(i ? seg.filter(ed => ed.id !== foco.id) : [foco]).flatMap(ed => ed.materias.map(m => `<optgroup label="${esc(ed.curto + ' · ' + m.nome)}">${m.topicos.map(t => `<option value="${t.id}">${esc(t.nome.slice(0, 110))}</option>`).join('')}</optgroup>`)).join('')}</select></label>`).join('')}
+        </div><button class="btn pri">Ligar como mesmo assunto</button></form></details></div>`;
+  }
+
+  html += `<div class="card"><h2>📥 Marcar o que já estudei (da planilha)</h2>
+    <p class="suave peq">Na planilha <b>MAPA DE ESTUDOS</b>, aba <b>TOPICOS</b>, selecione as colunas <b>Matéria</b>, <b>Tópico</b> e <b>Status</b> (pode ser a tabela toda), copie (Ctrl+C) e cole aqui.
+      Só as linhas marcadas como ESTUDADO ou INICIADO entram. Você confere cada uma antes de aplicar.</p>
+    <form data-form="importar-lista"><label>Lista colada<textarea name="texto" required style="min-height:110px" placeholder="PORT	Crase	TÓPICO	0,02	ESTUDADO"></textarea></label>
+      <button class="btn pri" style="margin-top:10px">Analisar</button></form>`;
+  if (ui.importacao) {
+    const imp = ui.importacao;
+    const auto = imp.filter(x => x.sugestoes[0] && x.sugestoes[0].nota >= 0.5).length;
+    html += `<div style="margin-top:14px"><p><b>${imp.length}</b> linhas lidas · <b>${auto}</b> com correspondência automática. Ajuste as outras na lista (ou deixe “não marcar”).</p>
+      <div class="tabela-rolar"><table><thead><tr><th>Na planilha</th><th>No edital</th></tr></thead><tbody>
+      ${imp.map((x, i) => {
+        const best = x.sugestoes[0] && x.sugestoes[0].nota >= 0.5 && topicoInfo(E, x.sugestoes[0].id) ? x.sugestoes[0].id : '';
+        return `<tr><td><span class="suave peq">${esc(x.materia)}</span> ${esc(x.nome)}</td><td><select data-imp="${i}">
+          <option value="">— não marcar —</option>${x.sugestoes.filter(s => topicoInfo(E, s.id)).map(s => { const info = topicoInfo(E, s.id);
+            return `<option value="${s.id}"${s.id === best ? ' selected' : ''}>${pct(s.nota * 100)} · ${esc(info.edital.curto)} · ${esc(info.topico.nome.slice(0, 90))}</option>`; }).join('')}
+          </select></td></tr>`;
+      }).join('')}</tbody></table></div>
+      <div class="acoes" style="margin-top:12px"><button class="btn ok" data-acao="aplicar-importacao">✔ Marcar como estudados</button>
+      <button class="btn" data-acao="cancelar-importacao">Cancelar</button></div>
+      <p class="suave peq" style="margin-top:8px">Os tópicos marcados entram como “Teoria” e a 1ª revisão é espalhada pelos próximos 21 dias.</p></div>`;
+  }
+  html += `</div>`;
+  return html;
+};
+
 /* ---------- Ajustes ---------- */
 TELAS.config = () => {
   const p = E.perfil;
   return `<div class="cab"><div><h1>Ajustes</h1></div></div>
   <div class="card"><h2>Perfil</h2><form data-form="perfil"><div class="campos">
     <label>Nome<input name="nome" value="${esc(p.nome)}" required></label>
-    <label>Concurso<select name="editalId">${Object.values(EDITAIS).map(ed => `<option value="${ed.id}"${ed.id === p.editalId ? ' selected' : ''}>${esc(ed.nome)}</option>`).join('')}</select></label>
     <label>Data da prova<input type="date" name="dataProva" value="${esc(p.dataProva)}"></label>
     <label>Meta de horas por semana<input type="number" name="metaHoras" min="1" max="100" value="${esc(p.metaHoras)}"></label>
     <label>Tema<select name="tema">${optsObj({ '': 'Automático', escuro: 'Escuro', claro: 'Claro' }, p.tema)}</select></label>
-  </div><button class="btn pri">Salvar</button></form></div>
+    <label>Fundo tático (caveira)<select name="fundo">${optsObj({ sim: 'Ligado', nao: 'Desligado' }, p.fundo ? 'sim' : 'nao')}</select></label>
+  </div><button class="btn pri">Salvar</button></form>
+  <p class="suave peq" style="margin-top:10px">Concursos e editais ficam na aba <a href="#editais">Editais</a>.</p></div>
   <div class="card"><h2>Backup</h2><p class="suave">Nesta versão de teste os dados ficam só neste navegador. Faça backup de vez em quando.</p>
     <div class="acoes"><button class="btn" data-acao="exportar">⬇️ Baixar backup</button>
     <label class="btn" style="flex-direction:row;color:var(--texto)">⬆️ Restaurar backup<input type="file" accept=".json,application/json" data-acao="importar" hidden></label></div></div>
@@ -378,6 +505,54 @@ const ACOES = {
   'erro-revisado'(el) { const e = E.erros.find(x => x.id === el.dataset.id); e.revisado = !e.revisado; persistir(); render(); },
   'apagar-erro'(el) { if (confirm('Apagar este erro?')) { E.erros = E.erros.filter(x => x.id !== el.dataset.id); persistir(); render(); } },
   'apagar-simulado'(el) { if (confirm('Apagar este simulado?')) { E.simulados = E.simulados.filter(x => x.id !== el.dataset.id); persistir(); render(); } },
+  'ja-estudei'(el) {
+    const id = el.dataset.id, d = tpLer(E, id);
+    if (d.status > 0) {
+      if (d.status > 1 && !confirm('Este tópico já está em “' + STATUS[d.status] + '”. Voltar para “Não iniciado”?')) return;
+      definirStatus(E, id, 0); toast('Desmarcado.');
+    } else { marcarEstudado(E, id, 6); toast('Marcado como estudado. 1ª revisão em 7 dias.'); }
+    const m = el.closest('details'); if (m) ui.abertos.add(m.dataset.materia);
+    persistir(); render();
+  },
+  'materia-estudada'(el) {
+    const m = materia(E, el.dataset.id); if (!m) return;
+    if (!confirm('Marcar todos os ' + m.topicos.length + ' tópicos de “' + m.nome + '” como já estudados?')) return;
+    let n = 0; m.topicos.forEach((t, i) => { if (marcarEstudado(E, t.id, i)) n++; });
+    ui.abertos.add(m.id); persistir(); render(); toast(plural(n, 'tópico marcado', 'tópicos marcados') + '.');
+  },
+  seguir(el) { ui.importacao = null; seguirEdital(E, el.dataset.id); persistir(); render(); toast('Edital adicionado! Veja os assuntos em comum abaixo.'); },
+  deixar(el) {
+    if (!confirm('Deixar de seguir este edital? Seu progresso nos assuntos em comum continua nos outros editais.')) return;
+    ui.importacao = null; deixarEdital(E, el.dataset.id); persistir(); render();
+  },
+  focar(el) { E.perfil.editalId = el.dataset.id; persistir(); render(); toast('Em foco: ' + nomeEdital(el.dataset.id)); },
+  'apagar-proprio'(el) {
+    const id = el.dataset.id;
+    if (!confirm('Apagar este edital colado? O progresso só dele é perdido.')) return;
+    if (E.perfil.editais.includes(id)) {
+      if (E.perfil.editais.length <= 1) { toast('Siga outro edital antes de apagar este.'); return; }
+      deixarEdital(E, id);
+    }
+    ui.importacao = null; E.editaisProprios = E.editaisProprios.filter(p => p.id !== id); persistir(); render();
+  },
+  'salvar-previa'() {
+    const pv = ui.previa; if (!pv) return;
+    if (E.editaisProprios.length >= 20) { toast('Limite de 20 editais colados. Apague um antes.'); return; }
+    ui.importacao = null;
+    E.editaisProprios = [...E.editaisProprios, pv];
+    seguirEdital(E, pv.id); E.perfil.editalId = pv.id; ui.previa = null;
+    persistir(); render(); toast('Edital salvo e em foco!');
+  },
+  'cancelar-previa'() { ui.previa = null; render(); },
+  desvincular(el) { desvincular(E, el.dataset.a, el.dataset.b); persistir(); render(); toast('Separados: agora cada um tem seu próprio progresso.'); },
+  'refazer-vinculos'() { E.desvinculos = []; consolidarGrupos(E); persistir(); render(); },
+  'aplicar-importacao'() {
+    const ids = [...document.querySelectorAll('[data-imp]')].map(s => s.value).filter(id => id && topicoInfo(E, id));
+    let n = 0; [...new Set(ids)].forEach((id, i) => { if (marcarEstudado(E, id, i)) n++; });
+    ui.importacao = null; persistir(); render();
+    toast(plural(n, 'tópico marcado', 'tópicos marcados') + ' como estudado' + (n === 1 ? '' : 's') + '.');
+  },
+  'cancelar-importacao'() { ui.importacao = null; render(); },
   exportar() {
     const blob = new Blob([JSON.stringify(E, null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
@@ -399,6 +574,8 @@ const MUDANCAS = {
   },
   peso(el) { const v = Math.max(0, +el.value || 0); E.pesos[el.dataset.id] = v; persistir(); toast('Peso atualizado'); },
   'filtro-status'(el) { ui.filtroStatus = el.value; render(); },
+  'trocar-edital'(el) { E.perfil.editalId = el.value; ui.abertos.clear(); persistir(); render(); },
+  'filtro-comuns'(el) { ui.comuns = el.value; render(); },
   periodo(el) { ui.periodo = +el.value; render(); },
   'filtro-erro-materia'(el) { ui.erros.materia = el.value; render(); },
   'filtro-erro-motivo'(el) { ui.erros.motivo = el.value; render(); },
@@ -407,9 +584,9 @@ const MUDANCAS = {
     const arq = el.files[0]; if (!arq) return;
     arq.text().then(txt => {
       const d = JSON.parse(txt);
-      if (!d || d.versao !== 1 || !Array.isArray(d.sessoes)) throw new Error('formato');
+      if (!d || (d.versao !== 1 && d.versao !== 2) || !Array.isArray(d.sessoes)) throw new Error('formato');
       if (!confirm('Substituir os dados atuais pelos do backup?')) return;
-      localStorage.setItem(CHAVE, JSON.stringify(d)); E = carregar(); persistir(); aplicarTema(); render(); toast('Backup restaurado!');
+      const novo = normalizar(d); consolidarGrupos(novo); E = novo; persistir(); aplicarTema(); render(); toast('Backup restaurado!');
     }).catch(() => toast('Arquivo de backup inválido.'));
   },
 };
@@ -422,8 +599,9 @@ function avisarAcerto(questoes, acertos) {
 const FORMS = {
   perfil(d) {
     Object.assign(E.perfil, { nome: d.nome.trim(), dataProva: d.dataProva || '', metaHoras: +d.metaHoras || 15 });
-    if (d.editalId) E.perfil.editalId = d.editalId;
-    if ('tema' in d) { E.perfil.tema = d.tema; aplicarTema(); }
+    if ('tema' in d) E.perfil.tema = d.tema;
+    if ('fundo' in d) E.perfil.fundo = d.fundo === 'sim';
+    aplicarTema();
     persistir(); render(); toast('Salvo!');
   },
   'fim-sessao'(d) {
@@ -456,6 +634,22 @@ const FORMS = {
     E.erros.push({ id: uid(), data: hoje(), materiaId: d.materiaId, topicoId: d.topicoId || '', motivo: d.motivo, questao: d.questao.trim(), aprendi: d.aprendi.trim(), revisado: false });
     persistir(); render(); toast('Erro guardado no caderno.');
   },
+  'colar-edital'(d) {
+    const pv = lerEditalColado(d.nome, d.banca || '', d.texto);
+    if (!pv.materias.length) { toast('Não achei tópicos numerados. Confira se colou o conteúdo programático.'); return; }
+    ui.previa = pv; render();
+  },
+  'importar-lista'(d) {
+    const linhas = lerListaColada(d.texto).slice(0, 800);
+    if (!linhas.length) { toast('Não achei linhas para importar.'); return; }
+    const cand = candidatosImportacao();
+    ui.importacao = linhas.map(l => ({ ...l, sugestoes: sugerirTopicos(l.nome, cand, l.materia, l.pai) }));
+    render();
+  },
+  vincular(d) {
+    if (grupo(E, d.a) === grupo(E, d.b)) { toast('Esses dois já estão ligados.'); return; }
+    vincular(E, d.a, d.b); persistir(); render(); toast('Ligados: o progresso agora é o mesmo.');
+  },
   simulado(d) {
     const itens = {};
     for (const m of edital(E).materias) {
@@ -464,7 +658,7 @@ const FORMS = {
       if (c || e) itens[m.id] = { c, e };
     }
     if (!Object.keys(itens).length) { toast('Preencha pelo menos uma matéria.'); return; }
-    E.simulados.push({ id: uid(), nome: d.nome.trim(), data: d.data, corte: d.corte ? +d.corte : null, itens });
+    E.simulados.push({ id: uid(), editalId: edital(E).id, nome: d.nome.trim(), data: d.data, corte: d.corte ? +d.corte : null, itens });
     persistir(); render(); toast('Simulado salvo!');
   },
 };
@@ -514,6 +708,7 @@ function aplicarTema() {
   let t = E.perfil.tema;
   if (t !== 'claro' && t !== 'escuro') t = matchMedia('(prefers-color-scheme: light)').matches ? 'claro' : 'escuro';
   document.documentElement.dataset.tema = t;
+  document.documentElement.dataset.fundo = E.perfil.fundo && t === 'escuro' ? 'sim' : 'nao';
 }
 
 atualizarBadge();
