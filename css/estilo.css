@@ -142,15 +142,21 @@ td input { padding: 5px 7px; width: 70px; }
   .grade-2 { grid-template-columns: 1fr; }
 }
 
-/* ---------- fundo tático (imagem gerada no Gemini; só no tema escuro) ---------- */
-[data-fundo="sim"] body {
-  background: linear-gradient(90deg, rgba(10, 14, 10, .94) 0%, rgba(10, 14, 10, .82) 45%, rgba(10, 14, 10, .45) 100%),
-              url('../img/fundo.jpg') right center / cover fixed no-repeat, #0b0f0b;
-}
-[data-fundo="sim"] { --bg: #0b0f0b; --card: rgba(22, 28, 22, .88); --card2: rgba(34, 42, 33, .9); --borda: #2f3a2d; --suave: #9aa892; --destaque: #C9A227; --destaque-texto: #161204; }
-[data-fundo="sim"] #nav { background: rgba(14, 19, 14, .92); backdrop-filter: blur(6px); }
-[data-fundo="sim"] .card, [data-fundo="sim"] details.materia { backdrop-filter: blur(4px); }
-@media (max-width: 820px) { [data-fundo="sim"] body { background-attachment: scroll, scroll; background-position: 70% top; } }
+/* ---------- fundo tático animado (imagem do Gemini + js/fundo.js) ---------- */
+#fundo3d { display: none; }
+[data-fundo="sim"] #fundo3d { display: block; position: fixed; inset: 0; z-index: -1; overflow: hidden; perspective: 900px; background: #0b0f0b; pointer-events: none; }
+[data-fundo="sim"] body { background: transparent; }
+.f-palco { position: absolute; inset: -6%; transform-style: preserve-3d; transform: scale(1.12); will-change: transform; }
+.f-img, .f-brilho { position: absolute; inset: 0; background: url('../img/fundo.jpg') 78% center / cover no-repeat; }
+.f-brilho { background: linear-gradient(105deg, transparent 40%, rgba(255, 236, 190, .22) 50%, transparent 60%) 130% 0 / 250% 100% no-repeat;
+  mix-blend-mode: overlay; -webkit-mask: url('../img/fundo.jpg') 78% center / cover; mask: url('../img/fundo.jpg') 78% center / cover luminance; }
+.f-veu { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(10, 14, 10, .93) 0%, rgba(10, 14, 10, .78) 45%, rgba(10, 14, 10, .35) 100%); }
+[data-tema="claro"] .f-veu { background: linear-gradient(90deg, rgba(241, 245, 249, .95) 0%, rgba(241, 245, 249, .85) 50%, rgba(241, 245, 249, .55) 100%); }
+[data-fundo="sim"][data-tema="escuro"] { --bg: #0b0f0b; --card: rgba(22, 28, 22, .86); --card2: rgba(34, 42, 33, .9); --borda: #2f3a2d; --suave: #9aa892; --destaque: #C9A227; --destaque-texto: #161204; }
+[data-fundo="sim"][data-tema="escuro"] #nav { background: rgba(14, 19, 14, .9); }
+[data-fundo="sim"][data-tema="claro"] { --card: rgba(255, 255, 255, .88); }
+[data-fundo="sim"] #nav, [data-fundo="sim"] .card, [data-fundo="sim"] details.materia { backdrop-filter: blur(5px); }
+@media (max-width: 820px) { .f-img, .f-brilho { background-position: 70% 30%; } .f-veu { background: rgba(10, 14, 10, .55); } [data-tema="claro"] .f-veu { background: rgba(241, 245, 249, .86); } }
 
 /* ---------- marcar "já estudei" e assuntos em comum ---------- */
 .marcar { flex-shrink: 0; width: 24px; height: 24px; margin-right: 8px; border-radius: 7px; border: 2px solid var(--borda); background: transparent; color: transparent; cursor: pointer; font-size: .8rem; font-weight: 900; line-height: 1; vertical-align: -5px; }

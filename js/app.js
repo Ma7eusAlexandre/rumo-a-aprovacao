@@ -708,7 +708,7 @@ function aplicarTema() {
   let t = E.perfil.tema;
   if (t !== 'claro' && t !== 'escuro') t = matchMedia('(prefers-color-scheme: light)').matches ? 'claro' : 'escuro';
   document.documentElement.dataset.tema = t;
-  document.documentElement.dataset.fundo = E.perfil.fundo && t === 'escuro' ? 'sim' : 'nao';
+  document.documentElement.dataset.fundo = E.perfil.fundo ? 'sim' : 'nao';
 }
 
 atualizarBadge();
