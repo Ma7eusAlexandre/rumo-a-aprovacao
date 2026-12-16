@@ -28,6 +28,22 @@ function inicioSemana(iso) { return somarDias(iso, -((paraData(iso).getDay() + 6
 function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
 
 /* ---------- editais: catálogo + os que o usuário colou ---------- */
+/* O usuário pode mexer em qualquer edital. As mudanças ficam em E.ajustes[editalId] e são aplicadas
+   por cima do original, então dá para "restaurar o original" a qualquer momento:
+   { nomes: {id: nome}, removidos: [id], extras: {materiaId: [{n, nome}]}, novas: [{id, nome}] }
+   Tópicos novos ganham número a partir de 1000 (ex.: "prf:port.1001") para não colidir com os originais. */
+function novoAjuste() { return { nomes: {}, removidos: [], extras: {}, novas: [] }; }
+function aplicarAjuste(ed, aj) {
+  if (!aj) return ed;
+  const fora = new Set(aj.removidos);
+  const nome = x => aj.nomes[x.id] || x.nome;
+  const novas = aj.novas.map(n => ({ id: n.id, curtoId: n.id.split(':')[1], editalId: ed.id, nome: n.nome, bloco: 99, peso: 1, topicos: [], nova: true }));
+  const materias = [...ed.materias, ...novas].filter(m => !fora.has(m.id)).map(m => {
+    const extras = (aj.extras[m.id] || []).map(x => ({ id: m.id + '.' + x.n, nome: x.nome, extra: true }));
+    return { ...m, nome: nome(m), topicos: [...m.topicos, ...extras].filter(t => !fora.has(t.id)).map(t => ({ ...t, nome: nome(t) })) };
+  });
+  return { ...ed, materias, editado: true };
+}
 function montarEdital(base) {
   return {
     id: base.id, nome: base.nome, curto: base.curto || base.nome, banca: base.banca || '', aviso: base.aviso || '',
@@ -47,15 +63,16 @@ const CATALOGO = Object.fromEntries(Object.values(EDITAIS_BASE).map(b => [b.id, 
 
 let _indice = null;   // { ref, editais, materias: Map, topicos: Map }
 function indice(E) {
-  if (_indice && _indice.ref === E.editaisProprios) return _indice;
+  if (_indice && _indice.ref === E.editaisProprios && _indice.aj === E.ajustes) return _indice;
   const editais = { ...CATALOGO };
   for (const p of E.editaisProprios) editais[p.id] = montarEdital({ ...p, proprio: true });
+  for (const id of Object.keys(editais)) editais[id] = aplicarAjuste(editais[id], E.ajustes[id]);
   const materias = new Map(), topicos = new Map();
   for (const ed of Object.values(editais)) for (const m of ed.materias) {
     materias.set(m.id, m);
     for (const t of m.topicos) topicos.set(t.id, { edital: ed, materia: m, topico: t });
   }
-  _indice = { ref: E.editaisProprios, editais, materias, topicos };
+  _indice = { ref: E.editaisProprios, aj: E.ajustes, editais, materias, topicos };
   return _indice;
 }
 function editaisDisponiveis(E) { return indice(E).editais; }
@@ -74,9 +91,10 @@ let _grupos = null;
 // Recalcula só quando algo que muda os grupos mudou (comparação barata: chamada milhares de vezes por tela).
 function assinaturaGrupos(E) {
   return [E.perfil.editais, E.perfil.editais.length, E.desvinculos, E.desvinculos.length,
-    E.vinculosManuais, E.vinculosManuais.length, E.editaisProprios];
+    E.vinculosManuais, E.vinculosManuais.length, E.editaisProprios, E.ajustes];
 }
 function grupos(E) {
+  indice(E);   // se o edital mudou, o índice novo invalida os grupos
   const ass = assinaturaGrupos(E);
   if (_grupos && _grupos.ass.every((v, i) => v === ass[i])) return _grupos;
   const tops = topicosSeguidos(E).map(x => ({ id: x.topico.id, nome: x.topico.nome, editalId: x.materia.editalId }));
@@ -177,6 +195,9 @@ function estadoInicial() {
     editaisProprios: [],  // editais colados pelo usuário
     desvinculos: [],      // pares que o comparador juntou mas o usuário disse que não são o mesmo assunto
     vinculosManuais: [],  // pares que o usuário juntou à mão
+    ajustes: {},          // edições do usuário nos editais (ver aplicarAjuste)
+    ciclo: { itens: [], inicio: 0, voltas: 0, feitos: [] },   // ciclo de estudos
+    agenda: {},           // anotações do calendário: { 'AAAA-MM-DD': texto }
     cronometro: null,
     fimSessao: null,      // sessão do cronômetro encerrada, aguardando confirmação
   };
@@ -240,6 +261,18 @@ function normalizar(s) {
       topicos: (Array.isArray(m.topicos) ? m.topicos : []).filter(x => typeof x === 'string').slice(0, 300).map(x => x.slice(0, 300)),
     })),
   }));
+  const ajs = s.ajustes && typeof s.ajustes === 'object' ? s.ajustes : {};
+  for (const [edId, a] of Object.entries(ajs).slice(0, 40)) {
+    if (!/^[a-z0-9-]+$/.test(edId) || !a || typeof a !== 'object') continue;
+    const aj = novoAjuste();
+    for (const [k, v] of Object.entries(a.nomes || {})) if (_idOk(k) && typeof v === 'string' && v.trim()) aj.nomes[k] = v.slice(0, 300);
+    aj.removidos = (Array.isArray(a.removidos) ? a.removidos : []).filter(_idOk).slice(0, 3000);
+    for (const [k, v] of Object.entries(a.extras || {})) if (_idOk(k) && Array.isArray(v)) {
+      aj.extras[k] = v.filter(x => x && Number.isInteger(x.n) && x.n >= 1000 && x.n < 100000 && typeof x.nome === 'string').slice(0, 300).map(x => ({ n: x.n, nome: x.nome.slice(0, 300) }));
+    }
+    aj.novas = _lista(a.novas).filter(n => _idOk(n.id) && n.id.startsWith(edId + ':') && !n.id.includes('.')).slice(0, 60).map(n => ({ id: n.id, nome: _txt(n.nome, 120) || 'Matéria' }));
+    E.ajustes[edId] = aj;
+  }
   _indice = null; _grupos = null;
   const eds = editaisDisponiveis(E);
   const p = s.perfil || {};
@@ -253,7 +286,7 @@ function normalizar(s) {
   for (const [k, t] of Object.entries(s.topicos || {})) if (_idOk(k) && t && typeof t === 'object') E.topicos[k] = normTopico(t);
   E.sessoes = _lista(s.sessoes).filter(x => _data(x.data)).map(x => ({
     id: _uidOk(x.id), data: x.data, materiaId: _idOk(x.materiaId), topicoId: _idOk(x.topicoId),
-    tipo: TIPOS[x.tipo] ? x.tipo : 'teoria', minutos: _num(x.minutos, 0, 1440),
+    tipo: TIPOS[x.tipo] ? x.tipo : 'teoria', minutos: _num(x.minutos, 0, 1440), criado: Math.max(0, +x.criado || 0),
     questoes: _num(x.questoes, 0, 10000), acertos: Math.min(_num(x.acertos, 0, 10000), _num(x.questoes, 0, 10000)), obs: _txt(x.obs, 500),
   }));
   E.erros = _lista(s.erros).map(x => ({
@@ -275,6 +308,13 @@ function normalizar(s) {
     materiaId: _idOk(c.materiaId), topicoId: _idOk(c.topicoId), tipo: TIPOS[c.tipo] ? c.tipo : 'teoria',
     alarme: _num(c.alarme, 0, 600), inicio: +c.inicio, acumulado: Math.max(0, +c.acumulado || 0), rodando: !!c.rodando, avisado: !!c.avisado,
   } : null;
+  const ci = s.ciclo && typeof s.ciclo === 'object' ? s.ciclo : {};
+  E.ciclo = {
+    itens: _lista(ci.itens).filter(x => _idOk(x.materiaId)).slice(0, 60).map(x => ({ id: _uidOk(x.id), materiaId: x.materiaId, minutos: _num(x.minutos, 5, 600) })),
+    inicio: Math.max(0, +ci.inicio || 0), voltas: _num(ci.voltas, 0, 100000),
+    feitos: (Array.isArray(ci.feitos) ? ci.feitos : []).filter(x => typeof x === 'string').slice(0, 60),
+  };
+  for (const [k, v] of Object.entries(s.agenda && typeof s.agenda === 'object' ? s.agenda : {})) if (_data(k) && typeof v === 'string' && v.trim()) E.agenda[k] = v.slice(0, 5000);
   const f = s.fimSessao;
   E.fimSessao = f && typeof f === 'object' ? { materiaId: _idOk(f.materiaId), topicoId: _idOk(f.topicoId), tipo: TIPOS[f.tipo] ? f.tipo : 'teoria', minutos: _num(f.minutos, 0, 1440) } : null;
   return E;
@@ -293,6 +333,7 @@ function agendarPrimeira(t, data) { if (!t.proxima) { t.nivel = 0; t.proxima = s
 
 function registrarSessao(E, s) {
   s.id = uid();
+  s.criado = Date.now();
   s.data = s.data || hoje();
   s.minutos = Math.max(0, Math.round(+s.minutos || 0));
   s.questoes = Math.max(0, Math.round(+s.questoes || 0));
@@ -368,8 +409,8 @@ function dominioTopico(E, tid) {
   const ac = acertoTopico(E, tid);
   return ac ? st * 0.5 + (ac.pct / 100) * 0.5 : st * 0.5;
 }
-function dominioMateria(E, m) { return m.topicos.reduce((a, t) => a + dominioTopico(E, t.id), 0) / m.topicos.length; }
-function progressoMateria(E, m) { return m.topicos.reduce((a, t) => a + tpLer(E, t.id).status, 0) / (m.topicos.length * 5); }
+function dominioMateria(E, m) { return m.topicos.reduce((a, t) => a + dominioTopico(E, t.id), 0) / (m.topicos.length || 1); }
+function progressoMateria(E, m) { return m.topicos.reduce((a, t) => a + tpLer(E, t.id).status, 0) / ((m.topicos.length || 1) * 5); }
 function contagemStatus(E, ed) {
   const c = [0, 0, 0, 0, 0, 0];
   for (const x of todosTopicos(E, ed)) c[tpLer(E, x.topico.id).status]++;
@@ -439,6 +480,78 @@ function notaSimulado(E, sim) {
   }
   return { total, porBloco };
 }
+
+/* ---------- editar edital ---------- */
+function ajusteDe(E, edId) {
+  // cópia nova a cada mudança: o índice usa a referência para saber que precisa recalcular
+  const a = E.ajustes[edId] || novoAjuste();
+  const copia = { nomes: { ...a.nomes }, removidos: [...a.removidos], extras: Object.fromEntries(Object.entries(a.extras).map(([k, v]) => [k, [...v]])), novas: [...a.novas] };
+  E.ajustes = { ...E.ajustes, [edId]: copia };
+  return copia;
+}
+function aposEditar(E) { _indice = null; _grupos = null; consolidarGrupos(E); }
+function renomearItem(E, edId, id, nome) { const a = ajusteDe(E, edId); nome = String(nome).trim().slice(0, 300); if (nome) a.nomes[id] = nome; else delete a.nomes[id]; aposEditar(E); }
+function removerItem(E, edId, id) {
+  const a = ajusteDe(E, edId);
+  const nova = a.novas.findIndex(n => n.id === id);
+  if (nova >= 0) { a.novas.splice(nova, 1); delete a.extras[id]; }
+  else {
+    const [mid, n] = id.split('.');
+    const lista = a.extras[mid];
+    const i = lista ? lista.findIndex(x => String(x.n) === n) : -1;
+    if (i >= 0) lista.splice(i, 1); else if (!a.removidos.includes(id)) a.removidos.push(id);
+  }
+  aposEditar(E);
+}
+function adicionarTopico(E, edId, mid, nome) {
+  nome = String(nome).trim().slice(0, 300); if (!nome) return null;
+  const a = ajusteDe(E, edId);
+  const lista = a.extras[mid] || (a.extras[mid] = []);
+  const n = Math.max(1000, ...lista.map(x => x.n)) + 1;
+  lista.push({ n, nome });
+  aposEditar(E);
+  return mid + '.' + n;
+}
+function adicionarMateria(E, edId, nome) {
+  nome = String(nome).trim().slice(0, 120); if (!nome) return null;
+  const a = ajusteDe(E, edId);
+  const id = edId + ':m-' + uid();
+  a.novas.push({ id, nome });
+  a.extras[id] = [{ n: 1001, nome }];   // começa com um tópico, para a matéria nunca ficar vazia
+  aposEditar(E);
+  return id;
+}
+function restaurarEdital(E, edId) { const aj = { ...E.ajustes }; delete aj[edId]; E.ajustes = aj; aposEditar(E); }
+
+/* ---------- ciclo de estudos ----------
+   Uma lista de matérias com o tempo de cada uma. Estuda na ordem; ao terminar a última, começa uma volta nova.
+   O tempo vem das sessões registradas depois do início da volta (cronômetro ou manual). */
+function gerarCiclo(E, horas) {
+  const ms = edital(E).materias;
+  const pesos = ms.map(m => Math.max(1, peso(E, m)));
+  const total = pesos.reduce((a, b) => a + b, 0);
+  const minutos = Math.max(60, Math.round((+horas || E.perfil.metaHoras || 15) * 60));
+  E.ciclo = {
+    itens: ms.map((m, i) => ({ id: uid() + i, materiaId: m.id, minutos: Math.max(30, Math.round(minutos * pesos[i] / total / 15) * 15) }))
+      .sort((a, b) => b.minutos - a.minutos),
+    inicio: Date.now(), voltas: 0, feitos: [],
+  };
+}
+function andamentoCiclo(E) {
+  const c = E.ciclo;
+  const porMateria = {};
+  for (const s of E.sessoes) if (s.criado >= c.inicio && s.materiaId) porMateria[s.materiaId] = (porMateria[s.materiaId] || 0) + s.minutos;
+  const itens = c.itens.map(it => {
+    let feito = Math.min(it.minutos, porMateria[it.materiaId] || 0);
+    porMateria[it.materiaId] = (porMateria[it.materiaId] || 0) - feito;   // o que sobra vai para o próximo item da mesma matéria
+    if (c.feitos.includes(it.id)) feito = it.minutos;
+    return { ...it, feito, completo: feito >= it.minutos };
+  });
+  const atual = itens.find(x => !x.completo) || null;
+  const total = itens.reduce((a, x) => a + x.minutos, 0), feito = itens.reduce((a, x) => a + x.feito, 0);
+  return { itens, atual, total, feito, completo: itens.length > 0 && !atual };
+}
+function novaVolta(E) { E.ciclo = { ...E.ciclo, inicio: Date.now(), voltas: E.ciclo.voltas + 1, feitos: [] }; }
 
 function cronoMs(E) { const c = E.cronometro; return c ? c.acumulado + (c.rodando ? Date.now() - c.inicio : 0) : 0; }
 

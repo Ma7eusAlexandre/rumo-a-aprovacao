@@ -12,6 +12,9 @@ const ui = {
   previa: null,                // edital colado, antes de salvar
   importacao: null,            // lista colada da planilha, antes de aplicar
   comuns: 'todos',             // filtro da lista de assuntos em comum
+  editando: false,             // edital em modo de edição
+  mes: null,                   // mês aberto no calendário ('AAAA-MM')
+  dia: null,                   // dia aberto no calendário
 };
 
 /* ---------- utilidades ---------- */
@@ -125,6 +128,15 @@ TELAS.inicio = () => {
       : proj.iniciados >= proj.total ? 'Edital todo iniciado! 🎉' : 'Estude alguns tópicos para eu calcular sua projeção.') +
     `</p></div></div>`;
 
+  const nota = E.agenda[h], ci = E.ciclo.itens.length ? andamentoCiclo(E) : null;
+  if (nota || ci) html += `<div class="grade-2">
+    ${ci ? `<div class="card"><h2>🔄 Ciclo de estudos</h2>${ci.atual ? `<p>Agora: <b>${esc((materia(E, ci.atual.materiaId) || {}).nome || '?')}</b>
+      <span class="suave peq">· ${fmtMin(ci.atual.feito)} de ${fmtMin(ci.atual.minutos)}</span></p>
+      <div class="barra" style="margin:8px 0"><i style="width:${ci.feito / ci.total * 100}%"></i></div>
+      <a class="btn peq" href="#estudar?m=${ci.atual.materiaId}">▶ Estudar</a> <a class="peq" href="#ciclo">Ver ciclo →</a>`
+      : '<p>Volta completa! 🎉 <a href="#ciclo">Começar outra →</a></p>'}</div>` : ''}
+    ${nota ? `<div class="card"><h2>📅 Hoje na agenda</h2><div class="nota-dia">${esc(nota)}</div><a class="peq" href="#agenda">Abrir calendário →</a></div>` : ''}</div>`;
+
   const ult = E.sessoes.slice(-5).reverse();
   html += `<div class="card"><h2>Últimas sessões</h2>${ult.length ? '<ul class="lista">' + ult.map(linhaSessao).join('') + '</ul>' : '<p class="vazio">Nenhuma sessão ainda. Clique em “Começar a estudar”.</p>'}</div>`;
   return html;
@@ -138,11 +150,33 @@ function linhaSessao(s) {
 }
 
 /* ---------- Edital ---------- */
+function telaEditarEdital(ed) {
+  const campo = (id, nome, larg) => `<input class="ed-nome" value="${esc(nome)}" data-acao="renomear" data-id="${id}" maxlength="${larg}" aria-label="Nome">`;
+  let html = `<div class="cab"><div><h1>✏️ Editando: ${esc(ed.curto)}</h1>
+    <p class="suave peq">Mude o nome de matérias e tópicos (salva sozinho ao sair do campo), apague o que não cai mais e inclua o que faltou.
+    Apagar um tópico não apaga o que você já estudou dele: se restaurar, volta tudo.</p></div>
+    <div class="acoes"><button class="btn pri" data-acao="editar-edital">✔ Concluir edição</button></div></div>`;
+  for (const m of ed.materias) {
+    html += `<div class="card ed-materia"><div class="ed-linha ed-cab">${campo(m.id, m.nome, 120)}
+      <button class="icone-btn" data-acao="remover-item" data-id="${m.id}" title="Apagar matéria">🗑️</button></div>
+      <ol class="ed-lista">${m.topicos.map(t => `<li class="ed-linha">${campo(t.id, t.nome, 300)}
+        <button class="icone-btn" data-acao="remover-item" data-id="${t.id}" title="Apagar tópico">🗑️</button></li>`).join('')}</ol>
+      <form data-form="add-topico" class="ed-linha"><input type="hidden" name="mid" value="${m.id}">
+        <input name="nome" required maxlength="300" placeholder="Novo tópico em ${esc(m.nome)}"><button class="btn peq">+ Tópico</button></form></div>`;
+  }
+  html += `<div class="card"><h2>Nova matéria</h2><form data-form="add-materia" class="ed-linha">
+      <input name="nome" required maxlength="120" placeholder="Ex.: Criminologia"><button class="btn pri">+ Matéria</button></form>
+    ${ed.editado ? '<p style="margin-top:14px"><button class="btn perigo peq" data-acao="restaurar-edital">↩️ Restaurar o edital original</button></p>' : ''}</div>`;
+  return html;
+}
+
 TELAS.edital = () => {
   const ed = edital(E), f = ui.filtroStatus;
+  if (ui.editando) return telaEditarEdital(ed);
   const seguidos = editaisSeguidos(E);
   let html = `<div class="cab"><div><h1>Edital verticalizado</h1><p class="suave peq">${esc(ed.aviso)}</p></div>
     <div class="acoes" style="align-items:flex-end">
+    <button class="btn" data-acao="editar-edital" title="Renomear, incluir ou apagar matérias e tópicos">✏️ Editar edital</button>
     ${seguidos.length > 1 ? `<label style="min-width:200px">Edital<select data-acao="trocar-edital">${seguidos.map(x => `<option value="${x.id}"${x.id === ed.id ? ' selected' : ''}>${esc(x.nome)}</option>`).join('')}</select></label>` : ''}
     <label style="min-width:200px">Mostrar<select data-acao="filtro-status">
       <option value="todos">Todos os tópicos</option>${STATUS.map((s, i) => `<option value="${i}"${String(i) === f ? ' selected' : ''}>Só “${s}”</option>`).join('')}
@@ -186,7 +220,8 @@ TELAS.edital = () => {
 TELAS.estudar = (params) => {
   const c = E.cronometro;
   const tParam = params.get('t'), info = tParam && topicoInfo(E, tParam);
-  const mid = c ? c.materiaId : info ? info.materia.id : '';
+  const mParam = params.get('m'), mInfo = mParam && materia(E, mParam);
+  const mid = c ? c.materiaId : info ? info.materia.id : mInfo ? mInfo.id : '';
   const tid = c ? c.topicoId : info ? info.topico.id : '';
   const tipo = c ? c.tipo : 'teoria';
   let html = `<div class="cab"><div><h1>Estudar</h1><p class="suave">Use o cronômetro ou lance uma sessão manualmente.</p></div></div>`;
@@ -344,7 +379,7 @@ TELAS.estatisticas = () => {
     <div class="card"><div class="rotulo">Acerto geral</div><div class="num">${ac ? pct(ac.pct) : '—'}</div></div>
   </div>
   <div class="card"><h2>Constância (últimas 18 semanas)</h2><div class="heatmap">${cel}</div>
-    <div class="legenda"><span style="--c:var(--card2)">nada</span><span style="--c:#F59E0B44">&lt;1h</span><span style="--c:#F59E0B88">1–2h</span><span style="--c:#F59E0BCC">2–4h</span><span style="--c:#F59E0B">4h+</span></div></div>
+    <div class="legenda"><span style="--c:var(--card2)">nada</span><span style="--c:#8FAE3E44">&lt;1h</span><span style="--c:#8FAE3E88">1–2h</span><span style="--c:#8FAE3ECC">2–4h</span><span style="--c:#8FAE3E">4h+</span></div></div>
   <div class="grade-2">
     <div class="card"><h2>Tempo por matéria</h2><div class="barras">${porMat.map(x => `<div class="item"><span>${esc(x.m.nome)}</span><div class="barra"><i style="width:${x.min / maxMin * 100}%"></i></div><span class="val">${fmtMin(x.min)}</span></div>`).join('')}</div></div>
     <div class="card"><h2>Acerto por matéria</h2><div class="barras">${porMat.map(x => `<div class="item"><span>${esc(x.m.nome)}</span><div class="barra ${x.ac && x.ac.pct >= 80 ? 'ok' : ''}"><i style="width:${x.ac ? x.ac.pct : 0}%"></i></div><span class="val">${x.ac ? pct(x.ac.pct) : '—'}</span></div>`).join('')}</div></div>
@@ -461,6 +496,83 @@ TELAS.editais = () => {
 };
 
 /* ---------- Ajustes ---------- */
+/* ---------- Ciclo de estudos ---------- */
+TELAS.ciclo = () => {
+  const c = E.ciclo;
+  let html = `<div class="cab"><div><h1>Ciclo de estudos</h1>
+    <p class="suave">Em vez de horário fixo por dia, você segue uma fila de matérias. Terminou o tempo de uma, passa para a próxima.
+    O tempo conta sozinho quando você registra o estudo (cronômetro ou manual).</p></div></div>`;
+  if (!c.itens.length) {
+    return html + `<div class="card destaque"><h2>Montar meu ciclo</h2>
+      <p class="suave">Eu divido as horas entre as matérias de <b>${esc(edital(E).curto)}</b> pelo peso de cada uma na prova. Depois você ajusta.</p>
+      <form data-form="gerar-ciclo" class="ed-linha"><label>Horas por volta do ciclo<input type="number" name="horas" min="1" max="200" value="${E.perfil.metaHoras || 15}"></label>
+      <button class="btn pri">Montar ciclo</button></form></div>`;
+  }
+  const a = andamentoCiclo(E);
+  html += `<div class="grade">
+    <div class="card"><div class="rotulo">Volta atual</div><div class="num">${c.voltas + 1}ª</div><p class="suave peq" style="margin-top:8px">${c.voltas ? plural(c.voltas, 'volta completa', 'voltas completas') : 'primeira volta'}</p></div>
+    <div class="card"><div class="rotulo">Andamento</div><div class="num">${pct(a.feito / a.total * 100)}</div>
+      <div class="barra ok" style="margin-top:10px"><i style="width:${a.feito / a.total * 100}%"></i></div>
+      <p class="suave peq" style="margin-top:8px">${fmtMin(a.feito)} de ${fmtMin(a.total)}</p></div>
+    <div class="card"><div class="rotulo">Agora</div>${a.atual ? `<div class="titulo" style="font-weight:800">${esc((materia(E, a.atual.materiaId) || {}).nome || '?')}</div>
+      <p class="suave peq">faltam ${fmtMin(a.atual.minutos - a.atual.feito)}</p><a class="btn pri peq" href="#estudar?m=${a.atual.materiaId}">▶ Estudar agora</a>`
+      : '<p>Volta completa! 🎉</p><button class="btn pri peq" data-acao="nova-volta">Começar nova volta</button>'}</div></div>`;
+  html += `<div class="card"><h2>Ordem do ciclo</h2><ol class="ciclo">${a.itens.map((it, i) => {
+    const m = materia(E, it.materiaId);
+    return `<li class="${it.completo ? 'feito' : a.atual && a.atual.id === it.id ? 'atual' : ''}">
+      <span class="ci-num">${it.completo ? '✔' : i + 1}</span>
+      <div class="ci-info"><b>${esc(m ? m.nome : 'Matéria apagada')}</b>
+        <div class="barra ${it.completo ? 'ok' : ''}"><i style="width:${it.feito / it.minutos * 100}%"></i></div>
+        <span class="suave peq">${fmtMin(it.feito)} de</span></div>
+      <input type="number" min="5" max="600" step="5" value="${it.minutos}" data-acao="ciclo-min" data-id="${it.id}" aria-label="Minutos" title="Minutos nesta volta"><span class="suave peq">min</span>
+      <div class="ci-botoes"><button class="icone-btn" data-acao="ciclo-mover" data-id="${it.id}" data-dir="-1" title="Subir"${i ? '' : ' disabled'}>▲</button>
+      <button class="icone-btn" data-acao="ciclo-mover" data-id="${it.id}" data-dir="1" title="Descer"${i < a.itens.length - 1 ? '' : ' disabled'}>▼</button>
+      <button class="icone-btn" data-acao="ciclo-feito" data-id="${it.id}" title="${E.ciclo.feitos.includes(it.id) ? 'Desmarcar' : 'Marcar como feito'}">${E.ciclo.feitos.includes(it.id) ? '↩️' : '✔'}</button>
+      <button class="icone-btn" data-acao="ciclo-remover" data-id="${it.id}" title="Tirar do ciclo">🗑️</button></div></li>`;
+  }).join('')}</ol>
+    <form data-form="ciclo-add" class="ed-linha" style="margin-top:14px"><select name="materiaId">${optsMaterias()}</select>
+      <input type="number" name="minutos" min="5" max="600" step="5" value="60" style="max-width:90px" aria-label="Minutos"><button class="btn peq">+ Incluir</button></form>
+    <div class="acoes" style="margin-top:14px"><button class="btn peq" data-acao="nova-volta">↻ Recomeçar volta</button>
+      <button class="btn peq perigo" data-acao="ciclo-apagar">Montar de novo</button></div></div>`;
+  return html;
+};
+
+/* ---------- Calendário com anotações do dia ---------- */
+TELAS.agenda = () => {
+  const h = hoje(), mes = ui.mes || h.slice(0, 7);
+  const [ano, mm] = mes.split('-').map(Number);
+  const primeiro = mes + '-01', diasNoMes = new Date(ano, mm, 0).getDate();
+  const vazio = (paraData(primeiro).getDay() + 6) % 7;
+  const nomeMes = new Date(ano, mm - 1, 1).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+  const nomeMesCap = nomeMes.charAt(0).toUpperCase() + nomeMes.slice(1);
+  const revPorDia = {};
+  for (const r of revisoesPendentes(E, mes + '-' + diasNoMes)) { const d = r.dados.proxima < h ? h : r.dados.proxima; revPorDia[d] = (revPorDia[d] || 0) + 1; }
+  const minPorDia = {};
+  for (const s of E.sessoes) if (s.data.startsWith(mes)) minPorDia[s.data] = (minPorDia[s.data] || 0) + s.minutos;
+  const dia = ui.dia || h;
+  let html = `<div class="cab"><div><h1>Calendário</h1><p class="suave">Clique num dia e escreva o que precisa fazer. Fica salvo neste aparelho.</p></div></div>
+  <div class="cal-layout"><div class="card"><div class="cal-topo">
+    <button class="icone-btn" data-acao="mes" data-dir="-1" title="Mês anterior">◀</button><h2 style="margin:0">${nomeMesCap}</h2>
+    <button class="icone-btn" data-acao="mes" data-dir="1" title="Próximo mês">▶</button></div>
+    <div class="cal">${['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'].map(d => `<div class="cal-sem">${d}</div>`).join('')}${'<div></div>'.repeat(vazio)}`;
+  for (let d = 1; d <= diasNoMes; d++) {
+    const iso = mes + '-' + String(d).padStart(2, '0'), nota = E.agenda[iso] || '';
+    const cls = [iso === h ? 'hoje' : '', iso === dia ? 'sel' : '', iso < h ? 'passado' : ''].join(' ');
+    html += `<button class="cal-dia ${cls}" data-acao="dia" data-id="${iso}"><span class="cal-n">${d}</span>
+      ${nota ? `<span class="cal-nota">${esc(nota.split('\n')[0].slice(0, 40))}</span>` : ''}
+      <span class="cal-marcas">${minPorDia[iso] ? `<i class="m-estudo" title="Estudou ${fmtMin(minPorDia[iso])}">${fmtMin(minPorDia[iso])}</i>` : ''}${revPorDia[iso] ? `<i class="m-rev" title="Revisões">🔁${revPorDia[iso]}</i>` : ''}</span></button>`;
+  }
+  html += `</div></div>
+    <div class="card"><h2>${paraData(dia).toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' })}</h2>
+      <form data-form="agenda"><input type="hidden" name="dia" value="${dia}">
+      <textarea name="texto" rows="12" maxlength="5000" placeholder="Ex.:&#10;- 2h de Português (crase)&#10;- 30 questões de Trânsito&#10;- Revisar caderno de erros">${esc(E.agenda[dia] || '')}</textarea>
+      <div class="acoes" style="margin-top:10px"><button class="btn pri">Salvar</button>
+      ${E.agenda[dia] ? '<button type="button" class="btn perigo peq" data-acao="limpar-dia" data-id="' + dia + '">Apagar anotação</button>' : ''}</div></form>
+      ${revPorDia[dia] ? `<p class="suave peq" style="margin-top:10px">🔁 ${plural(revPorDia[dia], 'revisão marcada', 'revisões marcadas')} para este dia. <a href="#revisoes">Ver →</a></p>` : ''}
+      ${minPorDia[dia] ? `<p class="suave peq">⏱️ Você estudou ${fmtMin(minPorDia[dia])} neste dia.</p>` : ''}</div></div>`;
+  return html;
+};
+
 TELAS.config = () => {
   const p = E.perfil;
   return `<div class="cab"><div><h1>Ajustes</h1></div></div>
@@ -472,6 +584,11 @@ TELAS.config = () => {
     <label>Fundo tático (caveira)<select name="fundo">${optsObj({ sim: 'Ligado', nao: 'Desligado' }, p.fundo ? 'sim' : 'nao')}</select></label>
   </div><button class="btn pri">Salvar</button></form>
   <p class="suave peq" style="margin-top:10px">Concursos e editais ficam na aba <a href="#editais">Editais</a>.</p></div>
+  <div class="card"><h2>📱 Instalar no celular</h2>
+    <p class="suave">O site vira um app na tela inicial, abre em tela cheia e funciona mesmo sem internet.</p>
+    <button class="btn pri" data-acao="instalar" ${window.pedidoInstalar ? '' : 'hidden'}>⬇️ Instalar o app</button>
+    <p class="suave peq" style="margin-top:8px"><b>Android (Chrome):</b> toque em ⋮ → <i>Instalar app</i> ou <i>Adicionar à tela inicial</i>.<br>
+    <b>iPhone (Safari):</b> toque em Compartilhar <span aria-hidden="true">⬆️</span> → <i>Adicionar à Tela de Início</i>.</p></div>
   <div class="card"><h2>Backup</h2><p class="suave">Nesta versão de teste os dados ficam só neste navegador. Faça backup de vez em quando.</p>
     <div class="acoes"><button class="btn" data-acao="exportar">⬇️ Baixar backup</button>
     <label class="btn" style="flex-direction:row;color:var(--texto)">⬆️ Restaurar backup<input type="file" accept=".json,application/json" data-acao="importar" hidden></label></div></div>
@@ -553,6 +670,37 @@ const ACOES = {
     toast(plural(n, 'tópico marcado', 'tópicos marcados') + ' como estudado' + (n === 1 ? '' : 's') + '.');
   },
   'cancelar-importacao'() { ui.importacao = null; render(); },
+  'editar-edital'() { ui.editando = !ui.editando; render(); window.scrollTo(0, 0); },
+  'remover-item'(el) {
+    const info = materia(E, el.dataset.id), t = topicoInfo(E, el.dataset.id);
+    const nome = info ? 'a matéria “' + info.nome + '” inteira' : t ? '“' + t.topico.nome + '”' : '';
+    if (!nome || !confirm('Apagar ' + nome + ' do edital?')) return;
+    removerItem(E, edital(E).id, el.dataset.id); persistir(); render();
+  },
+  'restaurar-edital'() {
+    if (!confirm('Desfazer todas as suas alterações neste edital?')) return;
+    restaurarEdital(E, edital(E).id); persistir(); render(); toast('Edital original restaurado.');
+  },
+  'ciclo-mover'(el) {
+    const l = E.ciclo.itens, i = l.findIndex(x => x.id === el.dataset.id), j = i + +el.dataset.dir;
+    if (i < 0 || j < 0 || j >= l.length) return;
+    [l[i], l[j]] = [l[j], l[i]]; persistir(); render();
+  },
+  'ciclo-feito'(el) {
+    const f = E.ciclo.feitos, id = el.dataset.id;
+    E.ciclo.feitos = f.includes(id) ? f.filter(x => x !== id) : [...f, id]; persistir(); render();
+  },
+  'ciclo-remover'(el) { E.ciclo.itens = E.ciclo.itens.filter(x => x.id !== el.dataset.id); persistir(); render(); },
+  'ciclo-apagar'() { if (confirm('Apagar este ciclo e montar outro?')) { E.ciclo = { itens: [], inicio: 0, voltas: 0, feitos: [] }; persistir(); render(); } },
+  'nova-volta'() { novaVolta(E); persistir(); render(); toast('Nova volta começou. Bora!'); },
+  mes(el) {
+    const [a, m] = (ui.mes || hoje().slice(0, 7)).split('-').map(Number);
+    const d = new Date(a, m - 1 + +el.dataset.dir, 1);
+    ui.mes = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); render();
+  },
+  dia(el) { ui.dia = el.dataset.id; render(); if (innerWidth < 820) document.querySelector('[data-form="agenda"] textarea').focus(); },
+  'limpar-dia'(el) { if (confirm('Apagar a anotação deste dia?')) { const a = { ...E.agenda }; delete a[el.dataset.id]; E.agenda = a; persistir(); render(); } },
+  async instalar() { const p = window.pedidoInstalar; if (!p) return; p.prompt(); await p.userChoice; window.pedidoInstalar = null; render(); },
   exportar() {
     const blob = new Blob([JSON.stringify(E, null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
@@ -576,6 +724,12 @@ const MUDANCAS = {
   'filtro-status'(el) { ui.filtroStatus = el.value; render(); },
   'trocar-edital'(el) { E.perfil.editalId = el.value; ui.abertos.clear(); persistir(); render(); },
   'filtro-comuns'(el) { ui.comuns = el.value; render(); },
+  renomear(el) {
+    const atual = (materia(E, el.dataset.id) || (topicoInfo(E, el.dataset.id) || {}).topico || {}).nome;
+    if (!el.value.trim() || el.value.trim() === atual) { el.value = atual || el.value; return; }
+    renomearItem(E, edital(E).id, el.dataset.id, el.value); persistir(); toast('Nome salvo');
+  },
+  'ciclo-min'(el) { const it = E.ciclo.itens.find(x => x.id === el.dataset.id); if (!it) return; it.minutos = Math.min(600, Math.max(5, Math.round(+el.value) || 5)); persistir(); render(); },
   periodo(el) { ui.periodo = +el.value; render(); },
   'filtro-erro-materia'(el) { ui.erros.materia = el.value; render(); },
   'filtro-erro-motivo'(el) { ui.erros.motivo = el.value; render(); },
@@ -646,6 +800,20 @@ const FORMS = {
     ui.importacao = linhas.map(l => ({ ...l, sugestoes: sugerirTopicos(l.nome, cand, l.materia, l.pai) }));
     render();
   },
+  'add-topico'(d) { if (adicionarTopico(E, edital(E).id, d.mid, d.nome)) { persistir(); render(); toast('Tópico incluído'); } },
+  'add-materia'(d) { const id = adicionarMateria(E, edital(E).id, d.nome); if (id) { persistir(); render(); toast('Matéria incluída. Agora inclua os tópicos dela.'); } },
+  'gerar-ciclo'(d) { gerarCiclo(E, d.horas); persistir(); render(); toast('Ciclo montado! Ajuste os tempos se quiser.'); },
+  'ciclo-add'(d) {
+    if (!materia(E, d.materiaId)) return;
+    E.ciclo.itens = [...E.ciclo.itens, { id: uid(), materiaId: d.materiaId, minutos: Math.min(600, Math.max(5, Math.round(+d.minutos) || 60)) }];
+    if (!E.ciclo.inicio) E.ciclo.inicio = Date.now();
+    persistir(); render();
+  },
+  agenda(d) {
+    const a = { ...E.agenda }, txt = String(d.texto || '').slice(0, 5000);
+    if (txt.trim()) a[d.dia] = txt; else delete a[d.dia];
+    E.agenda = a; persistir(); render(); toast('Anotação salva');
+  },
   vincular(d) {
     if (grupo(E, d.a) === grupo(E, d.b)) { toast('Esses dois já estão ligados.'); return; }
     vincular(E, d.a, d.b); persistir(); render(); toast('Ligados: o progresso agora é o mesmo.');
@@ -710,6 +878,11 @@ function aplicarTema() {
   document.documentElement.dataset.tema = t;
   document.documentElement.dataset.fundo = E.perfil.fundo ? 'sim' : 'nao';
 }
+
+// App instalável (PWA)
+window.pedidoInstalar = null;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); window.pedidoInstalar = e; if (rota().nome === 'config') render(); });
+if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
 
 atualizarBadge();
 render();
