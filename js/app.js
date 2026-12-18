@@ -846,7 +846,7 @@ const ACOES = {
     toast(plural(n, 'tópico marcado', 'tópicos marcados') + ' como estudado' + (n === 1 ? '' : 's') + '.');
   },
   'cancelar-importacao'() { ui.importacao = null; render(); },
-  'entrar-google'() { Nuvem.entrar(); },
+  async 'entrar-google'() { try { await Nuvem.entrar(); } catch (e) { toast('Não consegui entrar: ' + (e.code || e.message)); } },
   sincronizar() { sincronizar(true); },
   async 'sair-conta'() {
     if (!confirm('Sair da conta? Seus dados continuam neste aparelho e na nuvem.')) return;
@@ -1114,14 +1114,14 @@ atualizarBadge();
 render();
 
 // nuvem: depois do login, ao abrir e ao voltar para o app
-(async () => {
-  const erro = Nuvem.erroLogin;
-  if (erro) toast('Não deu para entrar: ' + erro);
+// Ao entrar, ao abrir e quando outro aparelho salvar: sincroniza.
+let _logadoAntes = false;
+Nuvem.aoMudar = async () => {
+  const entrou = Nuvem.logado && !_logadoAntes;
+  if (Nuvem.logado !== _logadoAntes) { _logadoAntes = Nuvem.logado; atualizarSync(); if (rota().nome === 'config') render(); }
   if (!Nuvem.logado) return;
-  const u = await Nuvem.usuario();
-  if (!u) { atualizarSync(); render(); toast('Sua sessão expirou. Entre de novo em Ajustes.'); return; }
   await sincronizar();
-  if (rota().nome === 'config') render();
-})();
+  if (entrou) { toast('Conectado ✓ ' + (Nuvem.email || '')); if (rota().nome === 'config') render(); }
+};
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sincronizar(); });
 addEventListener('online', () => sincronizar());

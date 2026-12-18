@@ -1,7 +1,7 @@
 /* Funciona sem internet: guarda os arquivos do app. Busca a versão nova primeiro (para as atualizações
    chegarem logo) e, se estiver sem internet, usa a cópia guardada. */
-const CACHE = 'rumo-v5';
-const ARQUIVOS = ['./', 'index.html', 'css/estilo.css', 'js/editais.js', 'js/legado.js', 'js/comparar.js', 'js/dados.js', 'js/nuvem.js', 'js/app.js', 'js/fundo.js',
+const CACHE = 'rumo-v6';
+const ARQUIVOS = ['./', 'index.html', 'css/estilo.css', 'js/editais.js', 'js/legado.js', 'js/comparar.js', 'js/dados.js', 'js/firebase-config.js', 'js/nuvem.js', 'js/app.js', 'js/fundo.js',
   'img/fundo-soldado.webp', 'img/icone-192.png', 'img/icone-512.png', 'manifest.webmanifest'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(ARQUIVOS)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => {
@@ -12,7 +12,7 @@ self.addEventListener('fetch', e => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   const mesmoSite = url.origin === location.origin;
-  if (!mesmoSite && !url.host.includes('fonts.')) return;   // a nuvem (Supabase) nunca passa pelo cache
+  if (!mesmoSite && !url.host.includes('fonts.')) return;   // Firebase/Google nunca passam pelo cache   // a nuvem (Supabase) nunca passa pelo cache
   e.respondWith(fetch(req).then(resp => {
     if (resp.ok || resp.type === 'opaque') { const copia = resp.clone(); caches.open(CACHE).then(c => c.put(req, copia)); }
     return resp;
