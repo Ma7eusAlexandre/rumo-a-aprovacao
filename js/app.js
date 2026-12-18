@@ -15,6 +15,7 @@ const ui = {
   editando: false,             // edital em modo de edição
   mes: null,                   // mês aberto no calendário ('AAAA-MM')
   dia: null,                   // dia aberto no calendário
+  frase: 0,                    // deslocamento da frase motivacional
 };
 
 /* ---------- utilidades ---------- */
@@ -24,7 +25,55 @@ function fmtData(iso) { const [a, m, d] = iso.split('-'); return d + '/' + m + '
 function fmtCrono(ms) { const s = Math.floor(ms / 1000), z = n => String(n).padStart(2, '0'); return z(Math.floor(s / 3600)) + ':' + z(Math.floor(s / 60) % 60) + ':' + z(s % 60); }
 function pct(x) { return Math.round(x) + '%'; }
 function plural(n, um, varios) { return n + ' ' + (n === 1 ? um : varios); }
-function persistir() { if (!salvar(E)) toast('Não consegui salvar: o armazenamento do navegador está cheio. Faça um backup.'); atualizarBadge(); }
+function persistir() {
+  E.atualizado = Date.now();
+  if (!salvar(E)) toast('Não consegui salvar: o armazenamento do navegador está cheio. Faça um backup.');
+  atualizarBadge();
+  agendarEnvio();
+}
+
+/* ---------- nuvem: envia as mudanças alguns segundos depois e busca as de outros aparelhos ---------- */
+const sync = { estado: '', quando: 0, timer: null, rodando: false };
+function agendarEnvio() {
+  if (!Nuvem.logado) return;
+  clearTimeout(sync.timer);
+  sync.timer = setTimeout(() => sincronizar(), 2500);
+}
+function trocarDados(dados) {
+  localStorage.setItem(CHAVE, JSON.stringify(dados));
+  E = carregar(); aplicarTema(); atualizarBadge(); render();
+}
+async function sincronizar(manual) {
+  if (!Nuvem.logado || sync.rodando || !navigator.onLine) { if (manual && !navigator.onLine) toast('Sem internet agora. Sincronizo quando voltar.'); return; }
+  sync.rodando = true; sync.estado = 'sincronizando';
+  try {
+    const remoto = await Nuvem.baixar();
+    const ultimo = Nuvem.ultimoSync, local = E.atualizado || 0;
+    const mudouAqui = local > ultimo, mudouLa = remoto && remoto.atualizado > ultimo;
+    if (!remoto) await Nuvem.enviar(E);
+    else if (mudouLa && !mudouAqui) { trocarDados(remoto.dados); localStorage.setItem(NUVEM.CHAVE_SYNC, String(remoto.atualizado)); if (manual) toast('Dados atualizados da nuvem.'); }
+    else if (mudouLa && mudouAqui) {
+      const usarNuvem = !local || confirm('Encontrei dados seus na nuvem, salvos em ' + new Date(remoto.atualizado).toLocaleString('pt-BR') +
+        ', diferentes dos deste aparelho (' + new Date(local).toLocaleString('pt-BR') + ').\n\nOK = usar os da NUVEM neste aparelho\nCancelar = manter os DESTE aparelho e enviar para a nuvem');
+      if (usarNuvem) { trocarDados(remoto.dados); localStorage.setItem(NUVEM.CHAVE_SYNC, String(remoto.atualizado)); }
+      else await Nuvem.enviar(E);
+    } else if (mudouAqui) await Nuvem.enviar(E);
+    sync.estado = 'ok'; sync.quando = Date.now();
+    if (manual) toast('Tudo sincronizado ☁️');
+  } catch (e) {
+    console.error(e); sync.estado = 'erro';
+    if (manual) toast('Não consegui sincronizar: ' + e.message);
+  } finally {
+    sync.rodando = false; atualizarSync();
+  }
+}
+function atualizarSync() {
+  const el = document.getElementById('status-nuvem'); if (!el) return;
+  el.hidden = !Nuvem.logado;
+  el.textContent = sync.estado === 'erro' ? '☁️ ⚠️' : sync.estado === 'sincronizando' ? '☁️ …' : '☁️ ✔';
+  el.title = sync.estado === 'erro' ? 'Falha ao sincronizar' : sync.quando ? 'Sincronizado às ' + new Date(sync.quando).toLocaleTimeString('pt-BR') : 'Conectado à nuvem';
+  if (rota().nome === 'config') { const t = document.getElementById('nuvem-info'); if (t) t.textContent = el.title; }
+}
 function toast(msg) { const t = document.getElementById('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('on'), 2600); }
 function corStatus(s) { return 'var(--s' + s + ')'; }
 function quando(iso) {
@@ -33,6 +82,53 @@ function quando(iso) {
   if (d === 0) return '<span class="chip hoje">hoje</span>';
   return '<span class="chip">em ' + plural(d, 'dia', 'dias') + '</span>';
 }
+// Aceita "10h30", "10:30", "10,5", "1h", "90min" ou "90" (minutos se tiver "min" ou se for > 24 sem "h").
+function lerDuracao(txt, padraoHoras) {
+  const s = String(txt || '').trim().toLowerCase().replace(/\s+/g, '');
+  if (!s) return 0;
+  let m = s.match(/^(\d+)(?:h|:)(\d{1,2})?(?:min|m)?$/);
+  if (m) return +m[1] * 60 + (+m[2] || 0);
+  m = s.match(/^(\d+)(?:min|m)$/);
+  if (m) return +m[1];
+  const n = parseFloat(s.replace(',', '.').replace(/h$/, ''));
+  if (!isFinite(n) || n <= 0) return 0;
+  return Math.round(padraoHoras || /h$/.test(s) ? n * 60 : n);
+}
+const FRASES = [
+  'Cada questão resolvida hoje é um ponto a mais no dia da prova.',
+  'Disciplina é fazer o que precisa ser feito, mesmo nos dias sem vontade.',
+  'Não precisa ser perfeito, precisa ser todo dia.',
+  'A farda começa a ser vestida aqui, na mesa de estudos.',
+  'Quem revisa não esquece. Quem não esquece, acerta.',
+  'Uma hora focada vale mais que três horas distraído.',
+  'O edital é grande, mas você é maior que ele: um tópico de cada vez.',
+  'O cansaço passa. A aprovação fica.',
+  'Errar no caderno de erros hoje é acertar na prova amanhã.',
+  'Constância vence talento quando o talento não tem constância.',
+  'Seu concorrente também está cansado. A diferença é quem continua.',
+  'Faça hoje o que o você aprovado vai agradecer.',
+  'Pequenos avanços todos os dias viram grandes resultados.',
+  'Foco na missão: estudar, revisar, resolver questões. Repetir.',
+  'Sem atalho: é ciclo, revisão e questão.',
+  'O dia da prova é só mais um dia de treino que vale de verdade.',
+  'Você não chegou até aqui para desistir no meio do caminho.',
+  'Motivação te faz começar. Hábito te faz chegar.',
+  'Estude como se a vaga já tivesse o seu nome.',
+  'Cada revisão em dia é munição guardada para a prova.',
+  'Desconforto agora, estabilidade depois.',
+  'Hoje é dia de avançar, nem que seja um tópico.',
+  'Quem planeja o dia não perde o dia.',
+  'Treino difícil, prova fácil.',
+  'Seu futuro está sendo decidido nas horas que ninguém vê.',
+  'Não compare seu capítulo 3 com o capítulo 20 de outra pessoa.',
+  'Respira, organiza e executa.',
+  'A aprovação é a soma de dias comuns bem feitos.',
+  'Menos desculpa, mais questão.',
+  'Lembre por que começou e siga em frente.',
+];
+function fraseDoDia(desloca) { const d = diffDias('2026-01-01', hoje()) + (desloca || 0); return FRASES[((d % FRASES.length) + FRASES.length) % FRASES.length]; }
+const FONTES = { 'Inter': 'Inter', 'Poppins': 'Poppins', 'Roboto': 'Roboto', 'Montserrat': 'Montserrat', 'Open Sans': 'Open Sans', 'Nunito': 'Nunito', 'Lato': 'Lato', 'Plus Jakarta Sans': 'Plus Jakarta Sans' };
+
 function lerForm(form) { return Object.fromEntries(new FormData(form).entries()); }
 
 function optsMaterias(sel) { const m0 = sel && materia(E, sel); return (m0 ? editalPorId(E, m0.editalId) || edital(E) : edital(E)).materias.map(m => `<option value="${m.id}"${m.id === sel ? ' selected' : ''}>${esc(m.nome)}</option>`).join(''); }
@@ -88,7 +184,8 @@ TELAS.inicio = () => {
 
   let html = `<div class="cab"><div><h1>${p.nome ? 'Olá, ' + esc(p.nome.split(' ')[0]) + '!' : 'Bem-vindo!'}</h1>
     <p class="suave">${esc(ed.nome)}</p></div>
-    <a class="btn pri grande" href="#estudar">⏱️ Começar a estudar</a></div>`;
+    <a class="btn pri grande" href="#estudar">⏱️ Começar a estudar</a></div>
+    <div class="frase" data-acao="outra-frase" title="Toque para outra frase">💪 <span>${esc(fraseDoDia(ui.frase))}</span></div>`;
 
   if (!p.nome) html += `<div class="card destaque"><h2>Vamos configurar em 30 segundos</h2>
     <form data-form="perfil"><div class="campos">
@@ -112,11 +209,11 @@ TELAS.inicio = () => {
           : '<p class="suave">A data da prova já passou.</p>'}</div>
   </div>`;
 
-  html += `<div class="grade-2"><div class="card"><h2>📌 Sugestão para hoje</h2><ul class="lista">` +
-    sugestoes(E, 3).map(s => `<li><div class="info"><div class="titulo">${esc(s.topico.nome)}</div>
-      <div class="suave peq">${esc(s.materia.nome)} · peso ${peso(E, s.materia)} · domínio ${pct(s.dominio * 100)}</div></div>
-      <a class="btn peq" href="#estudar?t=${s.topico.id}">Estudar</a></li>`).join('') +
-    `</ul><p class="suave peq" style="margin-top:8px">Matérias que mais valem na prova e que você menos domina.</p></div>`;
+  const hojeLista = planoDoDia(E);
+  html += `<div class="grade-2"><div class="card"><h2>🎯 Para estudar hoje</h2>${hojeLista.length ? '<ul class="lista">' + hojeLista.map(x => `<li><div class="info"><div class="titulo">${x.icone} ${esc(x.titulo)}</div>
+      <div class="suave peq">${esc(x.detalhe)}</div></div><a class="btn peq" href="${x.link}">${x.botao}</a></li>`).join('') + '</ul>'
+      : '<p class="vazio">Tudo feito por hoje! 🎉 Se quiser adiantar, abra o <a href="#ciclo">ciclo</a>.</p>'}
+    <p class="suave peq" style="margin-top:8px">Revisões marcadas para hoje + a próxima parte do seu ciclo (meta de ${fmtMin((+p.metaHoras || 15) * 60 / 7)} por dia).</p></div>`;
 
   html += `<div class="card"><h2>📋 Andamento do edital</h2>
     <div class="num">${pct(cont.reduce((a, n, i) => a + n * i, 0) / (total * 5) * 100)}</div>
@@ -170,6 +267,75 @@ function telaEditarEdital(ed) {
   return html;
 }
 
+/* ---------- Matérias: lista e, dentro de cada uma, os tópicos como na planilha ---------- */
+function ultimaRevisao(E, tid) {
+  const d = tpLer(E, tid), g = grupo(E, tid);
+  let ult = d.revisoes.length ? d.revisoes[d.revisoes.length - 1].data : '';
+  for (const s of E.sessoes) if (s.tipo === 'revisao' && s.topicoId && grupo(E, s.topicoId) === g && s.data > ult) ult = s.data;
+  return ult;
+}
+function ultimoEstudo(E, tid) {
+  const g = grupo(E, tid); let ult = '';
+  for (const s of E.sessoes) if (s.topicoId && grupo(E, s.topicoId) === g && s.data > ult) ult = s.data;
+  return ult;
+}
+TELAS.materias = (params) => {
+  const ed = edital(E);
+  if (ui.editando) return telaEditarEdital(ed);
+  const m = params.get('m') && materia(E, params.get('m'));
+  if (m) return telaMateria(m);
+  const seguidos = editaisSeguidos(E);
+  let html = `<div class="cab"><div><h1>Matérias</h1><p class="suave">${esc(ed.nome)} · toque numa matéria para ver todos os tópicos, revisões e acertos.</p></div>
+    <div class="acoes" style="align-items:flex-end">
+    ${seguidos.length > 1 ? `<label style="min-width:200px">Edital<select data-acao="trocar-edital">${seguidos.map(x => `<option value="${x.id}"${x.id === ed.id ? ' selected' : ''}>${esc(x.curto)}</option>`).join('')}</select></label>` : ''}
+    <button class="btn" data-acao="editar-edital">✏️ Editar matérias e tópicos</button></div></div>
+    <div class="grade-mat">`;
+  for (const mt of ed.materias) {
+    const prog = progressoMateria(E, mt), ac = acertoMateria(E, mt);
+    const venc = mt.topicos.filter(t => { const d = tpLer(E, t.id); return d.proxima && d.proxima <= hoje(); }).length;
+    const prox = mt.topicos.map(t => tpLer(E, t.id).proxima).filter(Boolean).sort()[0];
+    html += `<a class="card mat-card" href="#materias?m=${mt.id}"><div class="mat-titulo">${esc(mt.nome)}</div>
+      <div class="barra ok"><i style="width:${prog * 100}%"></i></div>
+      <div class="mat-dados"><span><b>${pct(prog * 100)}</b> visto</span><span><b>${mt.topicos.length}</b> tópicos</span>
+      <span><b>${ac ? pct(ac.pct) : '—'}</b> acertos</span><span><b>${peso(E, mt)}</b> peso</span></div>
+      <div class="suave peq">${venc ? `<span class="chip atraso">${plural(venc, 'revisão vencida', 'revisões vencidas')}</span>` : prox ? 'Próxima revisão: ' + fmtData(prox) : 'Sem revisões marcadas'}</div></a>`;
+  }
+  return html + '</div>';
+};
+function telaMateria(m) {
+  const f = ui.filtroStatus, ac = acertoMateria(E, m);
+  const tops = m.topicos.filter(t => {
+    const d = tpLer(E, t.id);
+    if (f === 'todos') return true;
+    if (f === 'revisar') return d.proxima && d.proxima <= hoje();
+    if (f === 'comum') return ligacoes(E, t.id).length > 0;
+    return String(d.status) === f;
+  });
+  let html = `<p><a href="#materias" class="peq">← Todas as matérias</a></p>
+  <div class="cab"><div><h1>${esc(m.nome)}</h1><p class="suave">${m.topicos.length} tópicos · ${pct(progressoMateria(E, m) * 100)} visto · acertos ${ac ? pct(ac.pct) + ' (' + ac.q + ' questões)' : '—'}</p></div>
+    <div class="acoes" style="align-items:flex-end"><label style="min-width:190px">Mostrar<select data-acao="filtro-status">
+      <option value="todos">Todos os tópicos</option>${STATUS.map((s, i) => `<option value="${i}"${String(i) === f ? ' selected' : ''}>Só “${s}”</option>`).join('')}
+      <option value="revisar"${f === 'revisar' ? ' selected' : ''}>Só com revisão vencida</option></select></label>
+    <a class="btn pri" href="#estudar?m=${m.id}">⏱️ Estudar esta matéria</a></div></div>
+  <div class="card tabela-wrap"><table class="planilha"><thead><tr><th></th><th>Tópico</th><th>Etapa</th><th>Revisões</th><th>Última revisão</th><th>Próxima revisão</th><th>Último estudo</th><th>Acertos</th><th></th></tr></thead><tbody>`;
+  tops.forEach((t, i) => {
+    const d = tpLer(E, t.id), a = acertoTopico(E, t.id), ur = ultimaRevisao(E, t.id), ue = ultimoEstudo(E, t.id);
+    html += `<tr><td><button class="marcar ${d.status ? 'on' : ''}" data-acao="ja-estudei" data-id="${t.id}" title="${d.status ? 'Desmarcar' : 'Marcar como já estudado'}">✔</button></td>
+      <td class="t-col"><span class="suave peq">${m.topicos.indexOf(t) + 1}.</span> ${esc(t.nome)} ${seloComum(t.id)}</td>
+      <td><select data-acao="status" data-id="${t.id}" style="--c:${corStatus(d.status)}" aria-label="Etapa">${STATUS.map((s, k) => `<option value="${k}"${k === d.status ? ' selected' : ''}>${s}</option>`).join('')}</select></td>
+      <td class="c">${d.revisoes.length || '—'}</td>
+      <td>${ur ? fmtData(ur) : '<span class="suave">—</span>'}</td>
+      <td>${d.proxima ? fmtData(d.proxima) + ' ' + quando(d.proxima) : '<span class="suave">—</span>'}</td>
+      <td>${ue ? fmtData(ue) : '<span class="suave">—</span>'}</td>
+      <td class="c">${a ? `<b style="color:${a.pct >= 80 ? 'var(--ok)' : a.pct >= 60 ? 'var(--s3)' : 'var(--perigo)'}">${pct(a.pct)}</b> <span class="suave peq">(${a.q})</span>` : '<span class="suave">—</span>'}</td>
+      <td><a class="btn peq" href="#estudar?t=${t.id}" title="Estudar este tópico">▶</a></td></tr>`;
+  });
+  html += `</tbody></table>${tops.length ? '' : '<p class="vazio">Nenhum tópico com esse filtro.</p>'}</div>
+  <div class="card mat-rodape">Peso na prova (nº de itens): <input type="number" min="0" max="200" value="${peso(E, m)}" data-acao="peso" data-id="${m.id}">
+    <button class="btn peq" data-acao="materia-estudada" data-id="${m.id}" style="margin-left:auto">✔ Marcar matéria toda como estudada</button></div>`;
+  return html;
+}
+
 TELAS.edital = () => {
   const ed = edital(E), f = ui.filtroStatus;
   if (ui.editando) return telaEditarEdital(ed);
@@ -215,6 +381,8 @@ TELAS.edital = () => {
   }
   return html;
 };
+
+TELAS.edital = TELAS.materias;   // links antigos
 
 /* ---------- Estudar ---------- */
 TELAS.estudar = (params) => {
@@ -417,7 +585,7 @@ TELAS.editais = () => {
       <h2 style="margin-bottom:6px">${esc(ed.nome)}</h2>
       <p class="suave peq">${ed.materias.length} matérias · ${p.tot} tópicos · ${p.vistos} já vistos${seg.length > 1 ? ` · <span class="chip comum">🔗 ${nComum} em comum</span>` : ''}</p>
       <div class="barra ok" style="margin:10px 0"><i style="width:${p.pct}%"></i></div>
-      <div class="acoes">${emFoco ? '<a class="btn peq pri" href="#edital">Abrir edital</a>' : `<button class="btn peq pri" data-acao="focar" data-id="${ed.id}">Colocar em foco</button>`}
+      <div class="acoes">${emFoco ? '<a class="btn peq pri" href="#materias">Abrir matérias</a>' : `<button class="btn peq pri" data-acao="focar" data-id="${ed.id}">Colocar em foco</button>`}
         ${seg.length > 1 ? `<button class="btn peq" data-acao="deixar" data-id="${ed.id}">Deixar de seguir</button>` : ''}
         ${ed.proprio ? `<button class="btn peq perigo" data-acao="apagar-proprio" data-id="${ed.id}">Apagar</button>` : ''}</div></div>`;
   }).join('') + `</div>`;
@@ -505,7 +673,7 @@ TELAS.ciclo = () => {
   if (!c.itens.length) {
     return html + `<div class="card destaque"><h2>Montar meu ciclo</h2>
       <p class="suave">Eu divido as horas entre as matérias de <b>${esc(edital(E).curto)}</b> pelo peso de cada uma na prova. Depois você ajusta.</p>
-      <form data-form="gerar-ciclo" class="ed-linha"><label>Horas por volta do ciclo<input type="number" name="horas" min="1" max="200" value="${E.perfil.metaHoras || 15}"></label>
+      <form data-form="gerar-ciclo" class="ed-linha"><label>Horas por volta do ciclo (ex.: 10h30)<input name="horas" required value="${fmtMin((E.perfil.metaHoras || 15) * 60)}" inputmode="text"></label>
       <button class="btn pri">Montar ciclo</button></form></div>`;
   }
   const a = andamentoCiclo(E);
@@ -515,23 +683,24 @@ TELAS.ciclo = () => {
       <div class="barra ok" style="margin-top:10px"><i style="width:${a.feito / a.total * 100}%"></i></div>
       <p class="suave peq" style="margin-top:8px">${fmtMin(a.feito)} de ${fmtMin(a.total)}</p></div>
     <div class="card"><div class="rotulo">Agora</div>${a.atual ? `<div class="titulo" style="font-weight:800">${esc((materia(E, a.atual.materiaId) || {}).nome || '?')}</div>
-      <p class="suave peq">faltam ${fmtMin(a.atual.minutos - a.atual.feito)}</p><a class="btn pri peq" href="#estudar?m=${a.atual.materiaId}">▶ Estudar agora</a>`
+      <p class="suave peq">faltam ${fmtMin(a.atual.minutos - a.atual.feito)}</p><div class="acoes"><a class="btn pri peq" href="#materias?m=${a.atual.materiaId}">📚 Ver tópicos</a><a class="btn peq" href="#estudar?m=${a.atual.materiaId}">⏱️ Cronômetro</a></div>`
       : '<p>Volta completa! 🎉</p><button class="btn pri peq" data-acao="nova-volta">Começar nova volta</button>'}</div></div>`;
-  html += `<div class="card"><h2>Ordem do ciclo</h2><ol class="ciclo">${a.itens.map((it, i) => {
+  html += `<div class="card"><h2>Ordem do ciclo</h2><p class="suave peq" style="margin-top:-6px">Arraste pelo ⠿ (ou use ▲▼) para mudar a ordem. Toque no nome para ir direto aos tópicos. Tempo aceita horas quebradas: 1h30, 45min, 2h.</p>
+    <ol class="ciclo">${a.itens.map((it, i) => {
     const m = materia(E, it.materiaId);
-    return `<li class="${it.completo ? 'feito' : a.atual && a.atual.id === it.id ? 'atual' : ''}">
-      <span class="ci-num">${it.completo ? '✔' : i + 1}</span>
-      <div class="ci-info"><b>${esc(m ? m.nome : 'Matéria apagada')}</b>
+    return `<li class="${it.completo ? 'feito' : a.atual && a.atual.id === it.id ? 'atual' : ''}" draggable="true" data-arrastar="${it.id}">
+      <span class="ci-alca" title="Arrastar">⠿</span><span class="ci-num">${it.completo ? '✔' : i + 1}</span>
+      <div class="ci-info"><a href="#materias?m=${it.materiaId}"><b>${esc(m ? m.nome : 'Matéria apagada')}</b></a>
         <div class="barra ${it.completo ? 'ok' : ''}"><i style="width:${it.feito / it.minutos * 100}%"></i></div>
         <span class="suave peq">${fmtMin(it.feito)} de</span></div>
-      <input type="number" min="5" max="600" step="5" value="${it.minutos}" data-acao="ciclo-min" data-id="${it.id}" aria-label="Minutos" title="Minutos nesta volta"><span class="suave peq">min</span>
+      <input class="ci-tempo" value="${fmtMin(it.minutos)}" data-acao="ciclo-min" data-id="${it.id}" aria-label="Tempo" title="Tempo nesta volta (ex.: 1h30)">
       <div class="ci-botoes"><button class="icone-btn" data-acao="ciclo-mover" data-id="${it.id}" data-dir="-1" title="Subir"${i ? '' : ' disabled'}>▲</button>
       <button class="icone-btn" data-acao="ciclo-mover" data-id="${it.id}" data-dir="1" title="Descer"${i < a.itens.length - 1 ? '' : ' disabled'}>▼</button>
       <button class="icone-btn" data-acao="ciclo-feito" data-id="${it.id}" title="${E.ciclo.feitos.includes(it.id) ? 'Desmarcar' : 'Marcar como feito'}">${E.ciclo.feitos.includes(it.id) ? '↩️' : '✔'}</button>
       <button class="icone-btn" data-acao="ciclo-remover" data-id="${it.id}" title="Tirar do ciclo">🗑️</button></div></li>`;
   }).join('')}</ol>
     <form data-form="ciclo-add" class="ed-linha" style="margin-top:14px"><select name="materiaId">${optsMaterias()}</select>
-      <input type="number" name="minutos" min="5" max="600" step="5" value="60" style="max-width:90px" aria-label="Minutos"><button class="btn peq">+ Incluir</button></form>
+      <input name="minutos" value="1h" style="max-width:90px" aria-label="Tempo (ex.: 1h30)"><button class="btn peq">+ Incluir</button></form>
     <div class="acoes" style="margin-top:14px"><button class="btn peq" data-acao="nova-volta">↻ Recomeçar volta</button>
       <button class="btn peq perigo" data-acao="ciclo-apagar">Montar de novo</button></div></div>`;
   return html;
@@ -581,9 +750,16 @@ TELAS.config = () => {
     <label>Data da prova<input type="date" name="dataProva" value="${esc(p.dataProva)}"></label>
     <label>Meta de horas por semana<input type="number" name="metaHoras" min="1" max="100" value="${esc(p.metaHoras)}"></label>
     <label>Tema<select name="tema">${optsObj({ '': 'Automático', escuro: 'Escuro', claro: 'Claro' }, p.tema)}</select></label>
+    <label>Letra do site<select name="fonte">${optsObj(FONTES, p.fonte || 'Inter')}</select></label>
     <label>Fundo tático (caveira)<select name="fundo">${optsObj({ sim: 'Ligado', nao: 'Desligado' }, p.fundo ? 'sim' : 'nao')}</select></label>
   </div><button class="btn pri">Salvar</button></form>
   <p class="suave peq" style="margin-top:10px">Concursos e editais ficam na aba <a href="#editais">Editais</a>.</p></div>
+  <div class="card destaque"><h2>☁️ Conta e backup na nuvem</h2>
+    ${Nuvem.logado ? `<p>Conectado como <b>${esc(Nuvem.email || 'sua conta Google')}</b>. Tudo que você faz é salvo na nuvem sozinho e aparece nos outros aparelhos em que você entrar.</p>
+      <p class="suave peq" id="nuvem-info">${sync.quando ? 'Sincronizado às ' + new Date(sync.quando).toLocaleTimeString('pt-BR') : 'Conectado'}</p>
+      <div class="acoes"><button class="btn pri" data-acao="sincronizar">🔄 Sincronizar agora</button><button class="btn" data-acao="sair-conta">Sair da conta</button></div>`
+    : `<p class="suave">Entre com sua conta Google para guardar seus estudos na nuvem e usar no celular e no computador com os mesmos dados.</p>
+      <button class="btn pri" data-acao="entrar-google"><b style="font-family:Arial,sans-serif">G</b>&nbsp; Entrar com Google</button>`}</div>
   <div class="card"><h2>📱 Instalar no celular</h2>
     <p class="suave">O site vira um app na tela inicial, abre em tela cheia e funciona mesmo sem internet.</p>
     <button class="btn pri" data-acao="instalar" ${window.pedidoInstalar ? '' : 'hidden'}>⬇️ Instalar o app</button>
@@ -670,6 +846,13 @@ const ACOES = {
     toast(plural(n, 'tópico marcado', 'tópicos marcados') + ' como estudado' + (n === 1 ? '' : 's') + '.');
   },
   'cancelar-importacao'() { ui.importacao = null; render(); },
+  'entrar-google'() { Nuvem.entrar(); },
+  sincronizar() { sincronizar(true); },
+  async 'sair-conta'() {
+    if (!confirm('Sair da conta? Seus dados continuam neste aparelho e na nuvem.')) return;
+    await Nuvem.sair(); sync.estado = ''; atualizarSync(); render(); toast('Você saiu da conta.');
+  },
+  'outra-frase'() { ui.frase++; const s = document.querySelector('.frase span'); if (s) s.textContent = fraseDoDia(ui.frase); },
   'editar-edital'() { ui.editando = !ui.editando; render(); window.scrollTo(0, 0); },
   'remover-item'(el) {
     const info = materia(E, el.dataset.id), t = topicoInfo(E, el.dataset.id);
@@ -729,7 +912,12 @@ const MUDANCAS = {
     if (!el.value.trim() || el.value.trim() === atual) { el.value = atual || el.value; return; }
     renomearItem(E, edital(E).id, el.dataset.id, el.value); persistir(); toast('Nome salvo');
   },
-  'ciclo-min'(el) { const it = E.ciclo.itens.find(x => x.id === el.dataset.id); if (!it) return; it.minutos = Math.min(600, Math.max(5, Math.round(+el.value) || 5)); persistir(); render(); },
+  'ciclo-min'(el) {
+    const it = E.ciclo.itens.find(x => x.id === el.dataset.id); if (!it) return;
+    const v = lerDuracao(el.value);
+    if (!v) { toast('Use um tempo como 1h30, 45min ou 2h'); el.value = fmtMin(it.minutos); return; }
+    it.minutos = Math.min(600, Math.max(5, v)); persistir(); render();
+  },
   periodo(el) { ui.periodo = +el.value; render(); },
   'filtro-erro-materia'(el) { ui.erros.materia = el.value; render(); },
   'filtro-erro-motivo'(el) { ui.erros.motivo = el.value; render(); },
@@ -755,6 +943,7 @@ const FORMS = {
     Object.assign(E.perfil, { nome: d.nome.trim(), dataProva: d.dataProva || '', metaHoras: +d.metaHoras || 15 });
     if ('tema' in d) E.perfil.tema = d.tema;
     if ('fundo' in d) E.perfil.fundo = d.fundo === 'sim';
+    if (FONTES[d.fonte]) E.perfil.fonte = d.fonte;
     aplicarTema();
     persistir(); render(); toast('Salvo!');
   },
@@ -802,10 +991,13 @@ const FORMS = {
   },
   'add-topico'(d) { if (adicionarTopico(E, edital(E).id, d.mid, d.nome)) { persistir(); render(); toast('Tópico incluído'); } },
   'add-materia'(d) { const id = adicionarMateria(E, edital(E).id, d.nome); if (id) { persistir(); render(); toast('Matéria incluída. Agora inclua os tópicos dela.'); } },
-  'gerar-ciclo'(d) { gerarCiclo(E, d.horas); persistir(); render(); toast('Ciclo montado! Ajuste os tempos se quiser.'); },
+  'gerar-ciclo'(d) {
+    const min = lerDuracao(d.horas, true);
+    if (!min) { toast('Use um tempo como 10h30, 12h ou 15'); return; }
+    gerarCiclo(E, min / 60); persistir(); render(); toast('Ciclo montado! Ajuste os tempos se quiser.'); },
   'ciclo-add'(d) {
     if (!materia(E, d.materiaId)) return;
-    E.ciclo.itens = [...E.ciclo.itens, { id: uid(), materiaId: d.materiaId, minutos: Math.min(600, Math.max(5, Math.round(+d.minutos) || 60)) }];
+    E.ciclo.itens = [...E.ciclo.itens, { id: uid(), materiaId: d.materiaId, minutos: Math.min(600, Math.max(5, lerDuracao(d.minutos) || 60)) }];
     if (!E.ciclo.inicio) E.ciclo.inicio = Date.now();
     persistir(); render();
   },
@@ -877,7 +1069,41 @@ function aplicarTema() {
   if (t !== 'claro' && t !== 'escuro') t = matchMedia('(prefers-color-scheme: light)').matches ? 'claro' : 'escuro';
   document.documentElement.dataset.tema = t;
   document.documentElement.dataset.fundo = E.perfil.fundo ? 'sim' : 'nao';
+  aplicarFonte(E.perfil.fonte);
 }
+function aplicarFonte(nome) {
+  nome = FONTES[nome] ? nome : 'Inter';
+  document.documentElement.style.setProperty('--fonte', "'" + nome + "'");
+  const id = 'fonte-' + nome.replace(/\s/g, '');
+  if (!document.getElementById(id)) {
+    const l = document.createElement('link'); l.rel = 'stylesheet'; l.id = id;
+    l.href = 'https://fonts.googleapis.com/css2?family=' + nome.replace(/\s/g, '+') + ':wght@400;500;600;700;800&display=swap';
+    document.head.appendChild(l);
+  }
+}
+
+/* ---------- arrastar para reordenar o ciclo (mouse e dedo) ---------- */
+(function () {
+  let arrastando = null;
+  function soltarEm(alvoId) {
+    if (!arrastando || !alvoId || alvoId === arrastando) return;
+    const l = E.ciclo.itens, de = l.findIndex(x => x.id === arrastando), para = l.findIndex(x => x.id === alvoId);
+    if (de < 0 || para < 0) return;
+    const [it] = l.splice(de, 1); l.splice(para, 0, it); persistir(); render();
+  }
+  document.addEventListener('dragstart', e => { const li = e.target.closest && e.target.closest('[data-arrastar]'); if (!li) return; arrastando = li.dataset.arrastar; li.classList.add('arrastando'); e.dataTransfer.effectAllowed = 'move'; });
+  document.addEventListener('dragover', e => { const li = e.target.closest && e.target.closest('[data-arrastar]'); if (li && arrastando) { e.preventDefault(); document.querySelectorAll('.alvo').forEach(x => x.classList.remove('alvo')); li.classList.add('alvo'); } });
+  document.addEventListener('drop', e => { const li = e.target.closest && e.target.closest('[data-arrastar]'); if (li) { e.preventDefault(); soltarEm(li.dataset.arrastar); } });
+  document.addEventListener('dragend', () => { arrastando = null; document.querySelectorAll('.arrastando,.alvo').forEach(x => x.classList.remove('arrastando', 'alvo')); });
+  // celular: segurar a alça ⠿ e arrastar
+  document.addEventListener('touchstart', e => { const h = e.target.closest && e.target.closest('.ci-alca'); if (!h) return; arrastando = h.closest('[data-arrastar]').dataset.arrastar; h.closest('li').classList.add('arrastando'); }, { passive: true });
+  document.addEventListener('touchmove', e => {
+    if (!arrastando) return; e.preventDefault();
+    const t = e.touches[0], el = document.elementFromPoint(t.clientX, t.clientY), li = el && el.closest('[data-arrastar]');
+    document.querySelectorAll('.alvo').forEach(x => x.classList.remove('alvo')); if (li) li.classList.add('alvo');
+  }, { passive: false });
+  document.addEventListener('touchend', () => { if (!arrastando) return; const alvo = document.querySelector('.alvo'); const id = alvo && alvo.dataset.arrastar; soltarEm(id); arrastando = null; document.querySelectorAll('.arrastando,.alvo').forEach(x => x.classList.remove('arrastando', 'alvo')); });
+})();
 
 // App instalável (PWA)
 window.pedidoInstalar = null;
@@ -886,3 +1112,16 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListe
 
 atualizarBadge();
 render();
+
+// nuvem: depois do login, ao abrir e ao voltar para o app
+(async () => {
+  const erro = Nuvem.erroLogin;
+  if (erro) toast('Não deu para entrar: ' + erro);
+  if (!Nuvem.logado) return;
+  const u = await Nuvem.usuario();
+  if (!u) { atualizarSync(); render(); toast('Sua sessão expirou. Entre de novo em Ajustes.'); return; }
+  await sincronizar();
+  if (rota().nome === 'config') render();
+})();
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sincronizar(); });
+addEventListener('online', () => sincronizar());

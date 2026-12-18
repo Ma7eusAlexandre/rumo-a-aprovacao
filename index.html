@@ -13,7 +13,7 @@
   <link rel="icon" type="image/png" href="img/icone-192.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400..800&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
   <link rel="stylesheet" href="css/estilo.css">
   <script>/* tema antes de desenhar, para não piscar */
     try { var t = ((JSON.parse(localStorage.getItem('plataforma-estudos-v1')) || {}).perfil || {}).tema;
@@ -27,7 +27,7 @@
     <nav id="nav" aria-label="Menu principal">
       <div class="marca"><span>🎯</span><span>Rumo à Aprovação</span></div>
       <a href="#inicio" data-aba="inicio"><span class="ic">🏠</span><span>Início</span></a>
-      <a href="#edital" data-aba="edital"><span class="ic">📋</span><span>Edital</span></a>
+      <a href="#materias" data-aba="materias"><span class="ic">📚</span><span>Matérias</span></a>
       <a href="#editais" data-aba="editais"><span class="ic">🗂️</span><span>Editais</span></a>
       <a href="#ciclo" data-aba="ciclo"><span class="ic">🔄</span><span>Ciclo</span></a>
       <a href="#estudar" data-aba="estudar"><span class="ic">⏱️</span><span>Estudar</span></a>
@@ -39,6 +39,7 @@
       <a href="#config" data-aba="config"><span class="ic">⚙️</span><span>Ajustes</span></a>
     </nav>
     <main>
+      <a id="status-nuvem" href="#config" hidden></a>
       <a id="pilula-crono" href="#estudar" hidden>⏱️ <span data-crono></span></a>
       <div id="conteudo"></div>
     </main>
@@ -48,6 +49,7 @@
   <script src="js/legado.js"></script>
   <script src="js/comparar.js"></script>
   <script src="js/dados.js"></script>
+  <script src="js/nuvem.js"></script>
   <script src="js/app.js"></script>
   <script src="js/fundo.js"></script>
 </body>

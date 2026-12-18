@@ -261,6 +261,7 @@ function normalizar(s) {
       topicos: (Array.isArray(m.topicos) ? m.topicos : []).filter(x => typeof x === 'string').slice(0, 300).map(x => x.slice(0, 300)),
     })),
   }));
+  E.atualizado = Math.max(0, +s.atualizado || 0);   // última mudança (para a sincronização)
   const ajs = s.ajustes && typeof s.ajustes === 'object' ? s.ajustes : {};
   for (const [edId, a] of Object.entries(ajs).slice(0, 40)) {
     if (!/^[a-z0-9-]+$/.test(edId) || !a || typeof a !== 'object') continue;
@@ -280,7 +281,7 @@ function normalizar(s) {
   const editais = [...new Set(seguidos.length ? seguidos : ['prf'])];
   E.perfil = {
     nome: _txt(p.nome, 80), editais, editalId: editais.includes(p.editalId) ? p.editalId : editais[0], dataProva: _data(p.dataProva),
-    metaHoras: _num(p.metaHoras, 0, 100) || 15, tema: ['claro', 'escuro'].includes(p.tema) ? p.tema : '', fundo: p.fundo !== false,
+    metaHoras: _num(p.metaHoras, 0, 100) || 15, fonte: typeof p.fonte === 'string' ? p.fonte.slice(0, 40) : '', tema: ['claro', 'escuro'].includes(p.tema) ? p.tema : '', fundo: p.fundo !== false,
   };
   for (const [k, v] of Object.entries(s.pesos || {})) if (_idOk(k)) E.pesos[k] = _num(v, 0, 200);
   for (const [k, t] of Object.entries(s.topicos || {})) if (_idOk(k) && t && typeof t === 'object') E.topicos[k] = normTopico(t);
@@ -551,6 +552,31 @@ function andamentoCiclo(E) {
   const total = itens.reduce((a, x) => a + x.minutos, 0), feito = itens.reduce((a, x) => a + x.feito, 0);
   return { itens, atual, total, feito, completo: itens.length > 0 && !atual };
 }
+/* O que estudar hoje: revisões vencidas + a parte do ciclo que cabe na meta diária. */
+function planoDoDia(E) {
+  const lista = [];
+  for (const r of revisoesPendentes(E).slice(0, 6)) {
+    lista.push({ icone: '🔁', titulo: r.topico.nome, detalhe: 'Revisão · ' + r.materia.nome, link: '#revisoes', botao: 'Revisar' });
+  }
+  if (E.ciclo.itens.length) {
+    const h = hoje();
+    const meta = Math.round((+E.perfil.metaHoras || 15) * 60 / 7);
+    let resta = Math.max(0, meta - sessoesEntre(E, h, h).reduce((a, s) => a + s.minutos, 0));
+    for (const it of andamentoCiclo(E).itens) {
+      if (resta <= 0) break;
+      if (it.completo) continue;
+      const m = materia(E, it.materiaId); if (!m) continue;
+      const fatia = Math.min(resta, it.minutos - it.feito);
+      resta -= fatia;
+      lista.push({ icone: '📚', titulo: m.nome, detalhe: 'Ciclo · ' + fmtDur(fatia) + ' hoje (faltam ' + fmtDur(it.minutos - it.feito) + ' nesta volta)', link: '#materias?m=' + m.id, botao: 'Estudar' });
+    }
+  } else {
+    for (const s of sugestoes(E, 2)) lista.push({ icone: '📚', titulo: s.topico.nome, detalhe: s.materia.nome + ' · monte um ciclo para um plano diário', link: '#estudar?t=' + s.topico.id, botao: 'Estudar' });
+  }
+  return lista;
+}
+function fmtDur(min) { min = Math.round(min); const h = Math.floor(min / 60), m = min % 60; return h ? h + 'h' + (m ? String(m).padStart(2, '0') : '') : m + 'min'; }
+
 function novaVolta(E) { E.ciclo = { ...E.ciclo, inicio: Date.now(), voltas: E.ciclo.voltas + 1, feitos: [] }; }
 
 function cronoMs(E) { const c = E.cronometro; return c ? c.acumulado + (c.rodando ? Date.now() - c.inicio : 0) : 0; }
