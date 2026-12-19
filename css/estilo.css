@@ -297,3 +297,7 @@ form:has(input[name="carreira"][value="outro"]:checked) .outro { display: block;
 .boas-vindas .atalho, .boas-vindas .mat-escolha label { display: flex; flex-direction: row; align-items: center; justify-content: flex-start; text-align: left; gap: 8px; font-size: .9rem; color: var(--texto); }
 .boas-vindas .mat-escolha label small { margin-left: auto; }
 .boas-vindas .atalho input, .boas-vindas .mat-escolha input { width: 18px; min-width: 18px; height: 18px; padding: 0; flex: 0 0 auto; }
+.planilha tr.grupo td { color: var(--texto); }
+.planilha tr.grupo.nivel-1 td { background: rgba(47, 91, 234, .14); color: var(--info); font-size: .86rem; }
+.planilha tr.grupo.nivel-2 td.t-col { padding-left: 22px; }
+.planilha tr.grupo.nivel-3 td.t-col { padding-left: 38px; }

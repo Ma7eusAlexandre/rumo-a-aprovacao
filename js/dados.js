@@ -54,9 +54,9 @@ function montarEdital(base) {
       if (m.banco && BANCO_ASSUNTOS[m.banco]) {
         const lista = BANCO_ASSUNTOS[m.banco];
         return {
-          id, curtoId: m.id, editalId: base.id, nome: m.nome, bloco: m.bloco || 1, peso: m.peso ?? 1, banco: m.banco,
+          id, curtoId: m.id, editalId: base.id, nome: m.nome, bloco: m.bloco || 1, peso: m.peso ?? 1, banco: m.banco, pais: BANCO_TOPICOS_PAI[m.banco] || {},
           questoes: lista.reduce((a, t) => a + t[3], 0),
-          topicos: lista.map((t, i) => ({ id: id + '.' + (i + 1), nome: t[1], num: t[0], pai: t[2], q: t[3], prio: t[4], base: m.banco + '.' + (i + 1) })),
+          topicos: lista.map((t, i) => ({ id: id + '.' + (i + 1), nome: t[1], num: t[0], pai: t[2], q: t[3], prio: t[4], pct: t[5], base: m.banco + '.' + (i + 1) })),
         };
       }
       const nomes = m.topicos || separarTopicos(m.texto || '');

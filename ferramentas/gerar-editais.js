@@ -9,6 +9,7 @@ const textos = require('./textos-editais.json');
 // Base comum de assuntos (área policial): planilha "Controle de Estudos PF" do usuário, uma aba por matéria,
 // só os assuntos da ponta, com nº de questões e prioridade. Gerada em ferramentas/banco-assuntos.json.
 const BANCO = require('./banco-assuntos.json');
+const PAIS = require('./banco-topicos-pai.json');   // tópicos que têm subtópicos: { nº: [nome, % da matéria, questões, prioridade] }
 
 // [linha da aba EDITAIS ou null, id, nome, bloco, peso, banco]
 // Matérias com 'banco' usam a lista de assuntos da planilha; as outras, o texto oficial do edital.
@@ -107,8 +108,9 @@ const saida = `'use strict';
  * Na versão com vários usuários isto vira uma tabela no banco, cadastrada pelo admin.
  */
 const EDITAIS_BASE = ${JSON.stringify(EDITAIS_BASE)};
-// Base comum de assuntos: [nº, assunto, tópico de onde vem, questões, prioridade A/M/B]
+// Base comum de assuntos: [nº, assunto, tópico de onde vem, questões, prioridade A/M/B, % da matéria]
 const BANCO_ASSUNTOS = ${JSON.stringify(BANCO)};
+const BANCO_TOPICOS_PAI = ${JSON.stringify(PAIS)};
 `;
 fs.writeFileSync(path.join(raiz, 'js', 'editais.js'), saida);
 console.log('js/editais.js gerado');

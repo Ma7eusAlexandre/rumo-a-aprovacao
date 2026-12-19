@@ -186,7 +186,7 @@ function telaBoasVindas() {
       <div class="outro">
         <label>Banca (se souber)<input name="banca" maxlength="60" placeholder="Ex.: Cebraspe, FGV, Vunesp"></label>
         <fieldset class="mat-escolha"><legend>Matérias que caem</legend>
-          ${Object.entries(MATERIAS_BANCO).map(([k, n]) => `<label><input type="checkbox" name="mat" value="${k}"${['port', 'rl', 'info', 'const', 'adm'].includes(k) ? ' checked' : ''}> ${n} <small class="suave">${BANCO_ASSUNTOS[k].length} assuntos</small></label>`).join('')}
+          ${Object.entries(MATERIAS_BANCO).map(([k, n]) => `<label><input type="checkbox" name="mat" value="${k}" checked> ${n} <small class="suave">${BANCO_ASSUNTOS[k].length} assuntos</small></label>`).join('')}
         </fieldset>
         <details class="colar"><summary class="peq">📄 Tem o edital? Cole o conteúdo programático (opcional)</summary>
           <textarea name="texto" rows="6" placeholder="LÍNGUA PORTUGUESA: 1 Compreensão de textos. 2 ... CONTABILIDADE: 1 ..."></textarea>
@@ -352,16 +352,28 @@ function telaMateria(m) {
       <option value="revisar"${f === 'revisar' ? ' selected' : ''}>Só com revisão vencida</option></select></label>
     ${temBanco ? `<label style="min-width:170px">Ordem<select data-acao="ordem-materia"><option value="edital">Do edital</option><option value="cobrados"${ordem === 'cobrados' ? ' selected' : ''}>Mais cobrados primeiro</option></select></label>` : ''}
     <a class="btn pri" href="#estudar?m=${m.id}">⏱️ Estudar esta matéria</a></div></div>
-  <div class="card tabela-wrap"><table class="planilha"><thead><tr><th></th><th>Assunto</th>${temBanco ? '<th>Questões</th><th>Prioridade</th>' : ''}<th>Etapa</th><th>Revisões</th><th>Última revisão</th><th>Próxima revisão</th><th>Último estudo</th><th>Acertos</th><th></th></tr></thead><tbody>`;
+  <div class="card tabela-wrap"><table class="planilha"><thead><tr><th></th><th>Assunto</th>${temBanco ? '<th>% da matéria</th><th>Questões</th><th>Prioridade</th>' : ''}<th>Etapa</th><th>Revisões</th><th>Última revisão</th><th>Próxima revisão</th><th>Último estudo</th><th>Acertos</th><th></th></tr></thead><tbody>`;
   let paiAntes = null;
-  const colunas = temBanco ? 11 : 9;
+  const colunas = temBanco ? 12 : 9;
+  const PRIO = { A: 'Alta', M: 'Média', B: 'Baixa' };
+  const chipPrio = p => p ? `<span class="chip prio-${p}">${PRIO[p]}</span>` : '—';
+  const fmtPct = x => x != null ? String(x.toFixed(2)).replace('.', ',') + '%' : '—';
+  const pais = m.pais || {}, mostrados = new Set();
   tops.forEach((t, i) => {
     const d = tpLer(E, t.id), a = acertoTopico(E, t.id), ur = ultimaRevisao(E, t.id), ue = ultimoEstudo(E, t.id);
-    if (ordem === 'edital' && t.pai && t.pai !== paiAntes) html += `<tr class="grupo"><td></td><td colspan="${colunas - 1}">${esc(t.pai)}</td></tr>`;
-    if (ordem === 'edital') paiAntes = t.pai || null;
+    // tópicos-pai da planilha (com % e questões) antes dos seus assuntos
+    if (ordem === 'edital' && t.num) {
+      const partes = t.num.split('.');
+      for (let k = 1; k < partes.length; k++) {
+        const num = partes.slice(0, k).join('.'), p = pais[num];
+        if (!p || mostrados.has(num)) continue;
+        mostrados.add(num);
+        html += `<tr class="grupo nivel-${k}"><td></td><td class="t-col"><span class="suave peq">${esc(num)}</span> ${esc(p[0])}</td><td class="c">${fmtPct(p[1])}</td><td class="c">${p[2]}</td><td class="c">${chipPrio(p[3])}</td><td colspan="${colunas - 5}"></td></tr>`;
+      }
+    }
     html += `<tr><td><button class="marcar ${d.status ? 'on' : ''}" data-acao="ja-estudei" data-id="${t.id}" title="${d.status ? 'Desmarcar' : 'Marcar como já estudado'}">✔</button></td>
       <td class="t-col"><span class="suave peq">${esc(t.num || String(m.topicos.indexOf(t) + 1))}</span> ${esc(t.nome)} ${seloComum(t.id)}${ordem === 'cobrados' && t.pai ? `<div class="suave peq">${esc(t.pai)}</div>` : ''}</td>
-      ${temBanco ? `<td class="c">${t.q != null ? t.q : '—'}</td><td class="c">${t.prio ? `<span class="chip prio-${t.prio}">${{ A: 'Alta', M: 'Média', B: 'Baixa' }[t.prio]}</span>` : '—'}</td>` : ''}
+      ${temBanco ? `<td class="c">${fmtPct(t.pct)}</td><td class="c">${t.q != null ? t.q : '—'}</td><td class="c">${chipPrio(t.prio)}</td>` : ''}
       <td><select data-acao="status" data-id="${t.id}" style="--c:${corStatus(d.status)}" aria-label="Etapa">${STATUS.map((s, k) => `<option value="${k}"${k === d.status ? ' selected' : ''}>${s}</option>`).join('')}</select></td>
       <td class="c">${d.revisoes.length || '—'}</td>
       <td>${ur ? fmtData(ur) : '<span class="suave">—</span>'}</td>
