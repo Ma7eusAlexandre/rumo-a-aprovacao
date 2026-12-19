@@ -245,8 +245,9 @@ function normalizar(s) {
   E.editaisProprios = _lista(s.editaisProprios).filter(p => /^u-[a-z0-9]+$/.test(p.id || '')).slice(0, 20).map(p => ({
     id: p.id, nome: _txt(p.nome, 120) || 'Meu edital', curto: _txt(p.curto, 20) || _txt(p.nome, 20) || 'Edital',
     banca: _txt(p.banca, 60), aviso: 'Edital colado por você.', blocos: {},
-    materias: _lista(p.materias).filter(m => /^[a-z0-9-]+$/.test(m.id || '')).slice(0, 60).map(m => ({
+    materias: _lista(p.materias).filter(m => /^[a-z0-9-]+$/.test(m.id || '') && (m.banco || (Array.isArray(m.topicos) && m.topicos.length))).slice(0, 60).map(m => ({
       id: m.id, nome: _txt(m.nome, 120) || 'Matéria', bloco: _num(m.bloco, 1, 9), peso: _num(m.peso, 0, 200),
+      ...(typeof m.banco === 'string' && BANCO_ASSUNTOS[m.banco] ? { banco: m.banco } : {}),
       topicos: (Array.isArray(m.topicos) ? m.topicos : []).filter(x => typeof x === 'string').slice(0, 300).map(x => x.slice(0, 300)),
     })),
   }));
@@ -585,6 +586,19 @@ function lerEditalColado(nome, banca, texto) {
       return { id, nome: m.nome.slice(0, 120), bloco: 1, peso: 1, topicos: separarTopicos(m.texto).slice(0, 300).map(x => x.slice(0, 300)) };
     }).filter(m => m.topicos.length),
   };
+}
+
+// Matérias da base comum de assuntos, para montar qualquer concurso.
+const MATERIAS_BANCO = { port: 'Língua Portuguesa', rl: 'Raciocínio Lógico', mat: 'Matemática', info: 'Informática', const: 'Direito Constitucional',
+  adm: 'Direito Administrativo', penal: 'Direito Penal', pp: 'Direito Processual Penal', lesp: 'Legislação Penal Especial' };
+function montarConcurso(nome, banca, chaves, texto) {
+  const ed = texto && texto.trim() ? lerEditalColado(nome, banca, texto) : lerEditalColado(nome, banca, '');
+  const usados = new Set(chaves);
+  const doBanco = chaves.filter(k => MATERIAS_BANCO[k]).map(k => ({ id: k, nome: MATERIAS_BANCO[k], bloco: 1, peso: 10, banco: k, topicos: [] }));
+  const colados = texto && texto.trim() ? ed.materias.map(m => { let id = m.id; while (usados.has(id)) id += '-2'; usados.add(id); return { ...m, id, peso: 5 }; }) : [];
+  ed.materias = [...doBanco, ...colados];
+  ed.aviso = 'Concurso montado por você.' + (doBanco.length ? ' Assuntos das matérias comuns: base de assuntos com nº de questões.' : '');
+  return ed;
 }
 
 /* ---------- importar marcações de outra lista (ex.: aba TOPICOS da planilha) ---------- */

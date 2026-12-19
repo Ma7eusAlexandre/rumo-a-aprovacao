@@ -175,17 +175,23 @@ const TELAS = {};
 
 /* ---------- Início ---------- */
 function telaBoasVindas() {
-  const opcoes = [
-    ['prf', '🚓', 'PRF', 'Polícia Rodoviária Federal', 'Inclui Legislação de Trânsito, Física, Geopolítica e Ética.'],
-    ['pf', '🦅', 'PF', 'Polícia Federal (Agente)', 'Inclui Estatística, Contabilidade e Informática pesada.'],
-    ['pc', '🕵️', 'PC', 'Polícia Civil', 'Base comum dos estados: ajuste depois pelo edital do seu estado.'],
-  ];
+  const prontos = [['prf', '🚓', 'PRF'], ['pf', '🦅', 'PF'], ['pc', '🕵️', 'Polícia Civil']];
   return `<div class="boas-vindas"><h1>Vamos começar 🎯</h1>
-    <p class="suave">Escolha o concurso. As matérias e todos os assuntos já vêm prontos, com quantas questões cada um tem, do mais cobrado ao menos cobrado.</p>
+    <p class="suave">Para qual concurso você vai estudar? Escreva o nome dele e marque as matérias. Os assuntos de cada matéria já vêm prontos,
+      com quantas questões cada um tem. Se tiver o edital, cole o conteúdo programático e eu separo as outras matérias e tópicos.</p>
     <form data-form="comecar">
-      <div class="carreiras">${opcoes.map(([id, ic, sigla, nome, det], i) => `<label class="carreira">
-        <input type="radio" name="carreira" value="${id}"${i === 1 ? ' checked' : ''}>
-        <span class="c-ic">${ic}</span><b>${sigla}</b><span>${nome}</span><small class="suave">${det}</small></label>`).join('')}</div>
+      <label>Concurso<input name="concurso" required maxlength="120" placeholder="Ex.: TJ-SP Escrevente, INSS Técnico, Polícia Penal-MG…"></label>
+      <div class="atalhos suave peq">Já prontos (com edital): ${prontos.map(([id, ic, nome]) => `<label class="atalho"><input type="radio" name="carreira" value="${id}"> ${ic} ${nome}</label>`).join('')}
+        <label class="atalho"><input type="radio" name="carreira" value="outro" checked> ✍️ Outro (eu monto)</label></div>
+      <div class="outro">
+        <label>Banca (se souber)<input name="banca" maxlength="60" placeholder="Ex.: Cebraspe, FGV, Vunesp"></label>
+        <fieldset class="mat-escolha"><legend>Matérias que caem</legend>
+          ${Object.entries(MATERIAS_BANCO).map(([k, n]) => `<label><input type="checkbox" name="mat" value="${k}"${['port', 'rl', 'info', 'const', 'adm'].includes(k) ? ' checked' : ''}> ${n} <small class="suave">${BANCO_ASSUNTOS[k].length} assuntos</small></label>`).join('')}
+        </fieldset>
+        <details class="colar"><summary class="peq">📄 Tem o edital? Cole o conteúdo programático (opcional)</summary>
+          <textarea name="texto" rows="6" placeholder="LÍNGUA PORTUGUESA: 1 Compreensão de textos. 2 ... CONTABILIDADE: 1 ..."></textarea>
+          <p class="suave peq">Matérias do edital que não estão na lista acima (ex.: Contabilidade, Direito Civil) entram com os tópicos do texto. Não cole matérias que você já marcou acima.</p></details>
+      </div>
       <div class="campos">
         <label>Seu nome<input name="nome" required placeholder="Como quer ser chamado" autocomplete="given-name"></label>
         <label>Data da prova (se já souber)<input type="date" name="dataProva"></label>
@@ -1025,7 +1031,18 @@ const FORMS = {
     render();
   },
   comecar(d) {
-    const ed = editalPorId(E, d.carreira); if (!ed) return;
+    let ed = editalPorId(E, d.carreira);
+    if (d.carreira === 'outro') {
+      const form = document.querySelector('[data-form="comecar"]');
+      const chaves = [...form.querySelectorAll('[name="mat"]:checked')].map(x => x.value);
+      if (!chaves.length && !String(d.texto || '').trim()) { toast('Marque pelo menos uma matéria ou cole o edital.'); return; }
+      const novo = montarConcurso(String(d.concurso || 'Meu concurso'), String(d.banca || ''), chaves, String(d.texto || ''));
+      if (!novo.materias.length) { toast('Não achei matérias no texto colado. Marque as matérias na lista.'); return; }
+      E.editaisProprios = [...E.editaisProprios, novo];
+      _indice = null; _grupos = null;
+      ed = editalPorId(E, novo.id);
+    }
+    if (!ed) return;
     E.perfil = { ...E.perfil, nome: String(d.nome || '').trim().slice(0, 80), dataProva: /^\d{4}-\d{2}-\d{2}$/.test(d.dataProva) ? d.dataProva : '',
       metaHoras: Math.min(100, Math.max(1, Math.round((lerDuracao(d.metaHoras, true) || 900) / 60 * 10) / 10)), editais: [ed.id], editalId: ed.id, iniciado: true };
     persistir(); location.hash = '#inicio'; render(); toast('Pronto! Bons estudos, ' + E.perfil.nome.split(' ')[0] + ' 💪');

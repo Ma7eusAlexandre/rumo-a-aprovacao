@@ -1,6 +1,6 @@
 /* Funciona sem internet: guarda os arquivos do app. Busca a versão nova primeiro (para as atualizações
    chegarem logo) e, se estiver sem internet, usa a cópia guardada. */
-const CACHE = 'rumo-v7';
+const CACHE = 'rumo-v8';
 const ARQUIVOS = ['./', 'index.html', 'css/estilo.css', 'js/editais.js', 'js/comparar.js', 'js/dados.js', 'js/firebase-config.js', 'js/nuvem.js', 'js/app.js', 'js/fundo.js',
   'img/fundo-soldado.webp', 'img/icone-192.png', 'img/icone-512.png', 'manifest.webmanifest'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(ARQUIVOS)).then(() => self.skipWaiting())); });
