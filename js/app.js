@@ -1,5 +1,5 @@
 'use strict';
-const VERSAO_APP = '18/12 — matérias da planilha';
+const VERSAO_APP = '18/12b — matérias da planilha';
 /* Telas e interações. Cada tela é uma função que devolve HTML; os cliques são tratados por data-acao. */
 
 let E = carregar();
@@ -177,7 +177,7 @@ const TELAS = {};
 /* ---------- Início ---------- */
 function telaBoasVindas() {
   const prontos = [['prf', '🚓', 'PRF'], ['pf', '🦅', 'PF'], ['pc', '🕵️', 'Polícia Civil']];
-  return `<div class="boas-vindas"><h1>Vamos começar 🎯</h1>
+  return `<div class="boas-vindas">${Nuvem.logado ? '' : '<div class="ja-conta">Já usa em outro aparelho? <button type="button" class="btn peq" data-acao="entrar-google"><b style="font-family:Arial,sans-serif">G</b>&nbsp; Entrar com Google</button><span class="suave peq">seus concursos e matérias aparecem aqui</span></div>'}<h1>Vamos começar 🎯</h1>
     <p class="suave">Para qual concurso você vai estudar? Escreva o nome dele e marque as matérias. Os assuntos de cada matéria já vêm prontos,
       com quantas questões cada um tem. Se tiver o edital, cole o conteúdo programático e eu separo as outras matérias e tópicos.</p>
     <form data-form="comecar">
@@ -199,7 +199,7 @@ function telaBoasVindas() {
         <label>Horas por semana<input name="metaHoras" value="15" inputmode="decimal" placeholder="ex.: 15 ou 10h30"></label>
       </div>
       <button class="btn pri grande">Começar a estudar</button>
-      <p class="suave peq" style="margin-top:10px">Dá para seguir outro concurso depois na aba Editais. Já tem conta? Entre com o Google em Ajustes para trazer seus dados.</p>
+      <p class="suave peq" style="margin-top:10px">Dá para seguir outro concurso depois na aba Editais. </p>
     </form></div>`;
 }
 

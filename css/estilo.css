@@ -301,3 +301,4 @@ form:has(input[name="carreira"][value="outro"]:checked) .outro { display: block;
 .planilha tr.grupo.nivel-1 td { background: rgba(47, 91, 234, .14); color: var(--info); font-size: .86rem; }
 .planilha tr.grupo.nivel-2 td.t-col { padding-left: 22px; }
 .planilha tr.grupo.nivel-3 td.t-col { padding-left: 38px; }
+.ja-conta { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 14px; margin-bottom: 18px; border-radius: 12px; background: rgba(47, 91, 234, .12); border: 1px solid var(--destaque); font-weight: 600; }
