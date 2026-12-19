@@ -155,7 +155,9 @@ function camposMateriaTopico(mid, tid) {
 function rota() { const [nome, q] = (location.hash.slice(1) || 'inicio').split('?'); return { nome, params: new URLSearchParams(q || '') }; }
 function render() {
   const r = rota();
-  const v = Object.prototype.hasOwnProperty.call(TELAS, r.nome) ? r.nome : 'inicio';
+  let v = Object.prototype.hasOwnProperty.call(TELAS, r.nome) ? r.nome : 'inicio';
+  if (!E.perfil.iniciado && v !== 'config') v = 'inicio';
+  document.body.classList.toggle('sem-menu', !E.perfil.iniciado && v === 'inicio');
   try { conteudo.innerHTML = TELAS[v](r.params); }
   catch (e) { console.error(e); conteudo.innerHTML = '<div class="card"><h2>Algo deu errado nesta tela.</h2><p class="suave">Tente outra aba. Se continuar, restaure um backup em Ajustes.</p></div>'; }
   document.querySelectorAll('[data-aba]').forEach(a => a.classList.toggle('ativo', a.dataset.aba === v));
@@ -172,7 +174,30 @@ function atualizarBadge() {
 const TELAS = {};
 
 /* ---------- Início ---------- */
+function telaBoasVindas() {
+  const opcoes = [
+    ['prf', '🚓', 'PRF', 'Polícia Rodoviária Federal', 'Inclui Legislação de Trânsito, Física, Geopolítica e Ética.'],
+    ['pf', '🦅', 'PF', 'Polícia Federal (Agente)', 'Inclui Estatística, Contabilidade e Informática pesada.'],
+    ['pc', '🕵️', 'PC', 'Polícia Civil', 'Base comum dos estados: ajuste depois pelo edital do seu estado.'],
+  ];
+  return `<div class="boas-vindas"><h1>Vamos começar 🎯</h1>
+    <p class="suave">Escolha o concurso. As matérias e todos os assuntos já vêm prontos, com quantas questões cada um tem, do mais cobrado ao menos cobrado.</p>
+    <form data-form="comecar">
+      <div class="carreiras">${opcoes.map(([id, ic, sigla, nome, det], i) => `<label class="carreira">
+        <input type="radio" name="carreira" value="${id}"${i === 1 ? ' checked' : ''}>
+        <span class="c-ic">${ic}</span><b>${sigla}</b><span>${nome}</span><small class="suave">${det}</small></label>`).join('')}</div>
+      <div class="campos">
+        <label>Seu nome<input name="nome" required placeholder="Como quer ser chamado" autocomplete="given-name"></label>
+        <label>Data da prova (se já souber)<input type="date" name="dataProva"></label>
+        <label>Horas por semana<input name="metaHoras" value="15" inputmode="decimal" placeholder="ex.: 15 ou 10h30"></label>
+      </div>
+      <button class="btn pri grande">Começar a estudar</button>
+      <p class="suave peq" style="margin-top:10px">Dá para seguir outro concurso depois na aba Editais. Já tem conta? Entre com o Google em Ajustes para trazer seus dados.</p>
+    </form></div>`;
+}
+
 TELAS.inicio = () => {
+  if (!E.perfil.iniciado) return telaBoasVindas();
   const p = E.perfil, h = hoje(), ed = edital(E);
   const minSemana = minutosEntre(E, inicioSemana(h), h);
   const metaMin = (+p.metaHoras || 0) * 60;
@@ -187,7 +212,7 @@ TELAS.inicio = () => {
     <a class="btn pri grande" href="#estudar">⏱️ Começar a estudar</a></div>
     <div class="frase" data-acao="outra-frase" title="Toque para outra frase">💪 <span>${esc(fraseDoDia(ui.frase))}</span></div>`;
 
-  if (!p.nome) html += `<div class="card destaque"><h2>Vamos configurar em 30 segundos</h2>
+  if (false) html += `<div class="card destaque"><h2>Vamos configurar em 30 segundos</h2>
     <form data-form="perfil"><div class="campos">
       <label>Seu nome<input name="nome" required placeholder="Como quer ser chamado"></label>
       <label>Data da prova (se já souber)<input type="date" name="dataProva"></label>
@@ -297,7 +322,7 @@ TELAS.materias = (params) => {
     html += `<a class="card mat-card" href="#materias?m=${mt.id}"><div class="mat-titulo">${esc(mt.nome)}</div>
       <div class="barra ok"><i style="width:${prog * 100}%"></i></div>
       <div class="mat-dados"><span><b>${pct(prog * 100)}</b> visto</span><span><b>${mt.topicos.length}</b> tópicos</span>
-      <span><b>${ac ? pct(ac.pct) : '—'}</b> acertos</span><span><b>${peso(E, mt)}</b> peso</span></div>
+      <span><b>${ac ? pct(ac.pct) : '—'}</b> acertos</span>${mt.questoes ? `<span><b>${mt.questoes.toLocaleString('pt-BR')}</b> questões</span>` : `<span><b>${peso(E, mt)}</b> peso</span>`}</div>
       <div class="suave peq">${venc ? `<span class="chip atraso">${plural(venc, 'revisão vencida', 'revisões vencidas')}</span>` : prox ? 'Próxima revisão: ' + fmtData(prox) : 'Sem revisões marcadas'}</div></a>`;
   }
   return html + '</div>';
@@ -311,17 +336,26 @@ function telaMateria(m) {
     if (f === 'comum') return ligacoes(E, t.id).length > 0;
     return String(d.status) === f;
   });
+  const ordem = ui.ordemMateria || 'edital';
+  if (ordem === 'cobrados') tops.sort((a, b) => (b.q || 0) - (a.q || 0));
+  const temBanco = m.topicos.some(t => t.q != null);
   let html = `<p><a href="#materias" class="peq">← Todas as matérias</a></p>
   <div class="cab"><div><h1>${esc(m.nome)}</h1><p class="suave">${m.topicos.length} tópicos · ${pct(progressoMateria(E, m) * 100)} visto · acertos ${ac ? pct(ac.pct) + ' (' + ac.q + ' questões)' : '—'}</p></div>
     <div class="acoes" style="align-items:flex-end"><label style="min-width:190px">Mostrar<select data-acao="filtro-status">
       <option value="todos">Todos os tópicos</option>${STATUS.map((s, i) => `<option value="${i}"${String(i) === f ? ' selected' : ''}>Só “${s}”</option>`).join('')}
       <option value="revisar"${f === 'revisar' ? ' selected' : ''}>Só com revisão vencida</option></select></label>
+    ${temBanco ? `<label style="min-width:170px">Ordem<select data-acao="ordem-materia"><option value="edital">Do edital</option><option value="cobrados"${ordem === 'cobrados' ? ' selected' : ''}>Mais cobrados primeiro</option></select></label>` : ''}
     <a class="btn pri" href="#estudar?m=${m.id}">⏱️ Estudar esta matéria</a></div></div>
-  <div class="card tabela-wrap"><table class="planilha"><thead><tr><th></th><th>Tópico</th><th>Etapa</th><th>Revisões</th><th>Última revisão</th><th>Próxima revisão</th><th>Último estudo</th><th>Acertos</th><th></th></tr></thead><tbody>`;
+  <div class="card tabela-wrap"><table class="planilha"><thead><tr><th></th><th>Assunto</th>${temBanco ? '<th>Questões</th><th>Prioridade</th>' : ''}<th>Etapa</th><th>Revisões</th><th>Última revisão</th><th>Próxima revisão</th><th>Último estudo</th><th>Acertos</th><th></th></tr></thead><tbody>`;
+  let paiAntes = null;
+  const colunas = temBanco ? 11 : 9;
   tops.forEach((t, i) => {
     const d = tpLer(E, t.id), a = acertoTopico(E, t.id), ur = ultimaRevisao(E, t.id), ue = ultimoEstudo(E, t.id);
+    if (ordem === 'edital' && t.pai && t.pai !== paiAntes) html += `<tr class="grupo"><td></td><td colspan="${colunas - 1}">${esc(t.pai)}</td></tr>`;
+    if (ordem === 'edital') paiAntes = t.pai || null;
     html += `<tr><td><button class="marcar ${d.status ? 'on' : ''}" data-acao="ja-estudei" data-id="${t.id}" title="${d.status ? 'Desmarcar' : 'Marcar como já estudado'}">✔</button></td>
-      <td class="t-col"><span class="suave peq">${m.topicos.indexOf(t) + 1}.</span> ${esc(t.nome)} ${seloComum(t.id)}</td>
+      <td class="t-col"><span class="suave peq">${esc(t.num || String(m.topicos.indexOf(t) + 1))}</span> ${esc(t.nome)} ${seloComum(t.id)}${ordem === 'cobrados' && t.pai ? `<div class="suave peq">${esc(t.pai)}</div>` : ''}</td>
+      ${temBanco ? `<td class="c">${t.q != null ? t.q : '—'}</td><td class="c">${t.prio ? `<span class="chip prio-${t.prio}">${{ A: 'Alta', M: 'Média', B: 'Baixa' }[t.prio]}</span>` : '—'}</td>` : ''}
       <td><select data-acao="status" data-id="${t.id}" style="--c:${corStatus(d.status)}" aria-label="Etapa">${STATUS.map((s, k) => `<option value="${k}"${k === d.status ? ' selected' : ''}>${s}</option>`).join('')}</select></td>
       <td class="c">${d.revisoes.length || '—'}</td>
       <td>${ur ? fmtData(ur) : '<span class="suave">—</span>'}</td>
@@ -907,6 +941,7 @@ const MUDANCAS = {
   'filtro-status'(el) { ui.filtroStatus = el.value; render(); },
   'trocar-edital'(el) { E.perfil.editalId = el.value; ui.abertos.clear(); persistir(); render(); },
   'filtro-comuns'(el) { ui.comuns = el.value; render(); },
+  'ordem-materia'(el) { ui.ordemMateria = el.value; render(); },
   renomear(el) {
     const atual = (materia(E, el.dataset.id) || (topicoInfo(E, el.dataset.id) || {}).topico || {}).nome;
     if (!el.value.trim() || el.value.trim() === atual) { el.value = atual || el.value; return; }
@@ -926,7 +961,7 @@ const MUDANCAS = {
     const arq = el.files[0]; if (!arq) return;
     arq.text().then(txt => {
       const d = JSON.parse(txt);
-      if (!d || (d.versao !== 1 && d.versao !== 2) || !Array.isArray(d.sessoes)) throw new Error('formato');
+      if (!d || d.versao !== 3 || !Array.isArray(d.sessoes)) throw new Error('formato');
       if (!confirm('Substituir os dados atuais pelos do backup?')) return;
       const novo = normalizar(d); consolidarGrupos(novo); E = novo; persistir(); aplicarTema(); render(); toast('Backup restaurado!');
     }).catch(() => toast('Arquivo de backup inválido.'));
@@ -988,6 +1023,12 @@ const FORMS = {
     const cand = candidatosImportacao();
     ui.importacao = linhas.map(l => ({ ...l, sugestoes: sugerirTopicos(l.nome, cand, l.materia, l.pai) }));
     render();
+  },
+  comecar(d) {
+    const ed = editalPorId(E, d.carreira); if (!ed) return;
+    E.perfil = { ...E.perfil, nome: String(d.nome || '').trim().slice(0, 80), dataProva: /^\d{4}-\d{2}-\d{2}$/.test(d.dataProva) ? d.dataProva : '',
+      metaHoras: Math.min(100, Math.max(1, Math.round((lerDuracao(d.metaHoras, true) || 900) / 60 * 10) / 10)), editais: [ed.id], editalId: ed.id, iniciado: true };
+    persistir(); location.hash = '#inicio'; render(); toast('Pronto! Bons estudos, ' + E.perfil.nome.split(' ')[0] + ' 💪');
   },
   'add-topico'(d) { if (adicionarTopico(E, edital(E).id, d.mid, d.nome)) { persistir(); render(); toast('Tópico incluído'); } },
   'add-materia'(d) { const id = adicionarMateria(E, edital(E).id, d.nome); if (id) { persistir(); render(); toast('Matéria incluída. Agora inclua os tópicos dela.'); } },

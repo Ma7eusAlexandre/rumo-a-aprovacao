@@ -8,7 +8,7 @@
  * Tópicos iguais em editais diferentes formam um GRUPO e dividem o mesmo progresso:
  * E.topicos é indexado pela chave do grupo (o menor id do grupo).
  */
-const CHAVE = 'plataforma-estudos-v1';
+const CHAVE = 'rumo-dados-v3';   // v3: começo do zero (os rascunhos de teste ficaram na chave antiga)
 const STATUS = ['Não iniciado', 'Teoria', 'Questões', 'Revisão 1', 'Revisão 2', 'Dominado'];
 // Dias até a próxima revisão, conforme o nível do tópico.
 const INTERVALOS = [1, 7, 15, 30, 60, 90];
@@ -50,8 +50,16 @@ function montarEdital(base) {
     proprio: !!base.proprio,
     blocos: base.blocos || {},
     materias: base.materias.map(m => {
-      const nomes = m.topicos || separarTopicos(m.texto || '');
       const id = base.id + ':' + m.id;
+      if (m.banco && BANCO_ASSUNTOS[m.banco]) {
+        const lista = BANCO_ASSUNTOS[m.banco];
+        return {
+          id, curtoId: m.id, editalId: base.id, nome: m.nome, bloco: m.bloco || 1, peso: m.peso ?? 1, banco: m.banco,
+          questoes: lista.reduce((a, t) => a + t[3], 0),
+          topicos: lista.map((t, i) => ({ id: id + '.' + (i + 1), nome: t[1], num: t[0], pai: t[2], q: t[3], prio: t[4], base: m.banco + '.' + (i + 1) })),
+        };
+      }
+      const nomes = m.topicos || separarTopicos(m.texto || '');
       return {
         id, curtoId: m.id, editalId: base.id, nome: m.nome, bloco: m.bloco || 1, peso: m.peso ?? 1,
         topicos: (nomes.length ? nomes : [m.nome]).map((nome, i) => ({ id: id + '.' + (i + 1), nome })),
@@ -77,7 +85,7 @@ function indice(E) {
 }
 function editaisDisponiveis(E) { return indice(E).editais; }
 function editalPorId(E, id) { return indice(E).editais[id] || null; }
-function edital(E) { return editalPorId(E, E.perfil.editalId) || CATALOGO.prf; }
+function edital(E) { return editalPorId(E, E.perfil.editalId) || Object.values(CATALOGO)[0]; }
 function editaisSeguidos(E) { return E.perfil.editais.map(id => editalPorId(E, id)).filter(Boolean); }
 function materia(E, id) { return indice(E).materias.get(id); }
 function topicoInfo(E, tid) { return indice(E).topicos.get(tid) || null; }
@@ -97,9 +105,14 @@ function grupos(E) {
   indice(E);   // se o edital mudou, o índice novo invalida os grupos
   const ass = assinaturaGrupos(E);
   if (_grupos && _grupos.ass.every((v, i) => v === ass[i])) return _grupos;
-  const tops = topicosSeguidos(E).map(x => ({ id: x.topico.id, nome: x.topico.nome, editalId: x.materia.editalId }));
+  const tops = topicosSeguidos(E).map(x => ({ id: x.topico.id, nome: x.topico.nome, editalId: x.materia.editalId, base: x.topico.base }));
   const proibidos = new Set(E.desvinculos);
-  const pares = acharPares(tops).filter(p => !proibidos.has(chavePar(p.a, p.b)));
+  const pares = acharPares(tops.filter(t => !t.base)).filter(p => !proibidos.has(chavePar(p.a, p.b)));
+  const porBase = new Map();
+  for (const t of tops) if (t.base) { if (!porBase.has(t.base)) porBase.set(t.base, []); porBase.get(t.base).push(t.id); }
+  for (const ids of porBase.values()) for (let i = 1; i < ids.length; i++) {
+    if (!proibidos.has(chavePar(ids[0], ids[i]))) pares.push({ a: ids[0], b: ids[i], nota: 1, igual: true });
+  }
   const existe = new Set(tops.map(t => t.id));
   for (const v of E.vinculosManuais) if (existe.has(v.a) && existe.has(v.b)) pares.push({ a: v.a, b: v.b, nota: 1, igual: false, manual: true });
   // união dos pares em grupos
@@ -187,8 +200,8 @@ function deixarEdital(E, id) {
 /* ---------- carregar / salvar ---------- */
 function estadoInicial() {
   return {
-    versao: 2,
-    perfil: { nome: '', editalId: 'prf', editais: ['prf'], dataProva: '', metaHoras: 15, tema: '', fundo: true },
+    versao: 3,
+    perfil: { nome: '', editalId: 'pf', editais: ['pf'], dataProva: '', metaHoras: 15, tema: '', fundo: true, iniciado: false },
     pesos: {},            // peso ajustado pelo usuário, por matéria
     topicos: {},          // progresso por grupo de tópicos
     sessoes: [], erros: [], simulados: [],
@@ -205,35 +218,12 @@ function estadoInicial() {
 function carregar() {
   try {
     const s = JSON.parse(localStorage.getItem(CHAVE));
-    if (s && (s.versao === 1 || s.versao === 2)) { const E = normalizar(s); consolidarGrupos(E); return E; }
+    if (s && s.versao === 3) { const E = normalizar(s); consolidarGrupos(E); return E; }
   } catch (e) {
     console.error(e);   // dados corrompidos: guarda uma cópia e começa do zero
     try { const bruto = localStorage.getItem(CHAVE); if (bruto) localStorage.setItem(CHAVE + '-corrompido', bruto); } catch (e2) { /* sem espaço */ }
   }
   return estadoInicial();
-}
-
-// 1ª versão de teste: ids sem edital ("port.1") e tópicos feitos à mão → ids do edital oficial.
-function migrarV1(s) {
-  const t = id => (typeof id === 'string' && MAPA_LEGADO_V1[id]) || '';
-  const m = id => (typeof id === 'string' && id && !id.includes(':') ? 'prf:' + id : '');
-  const topicos = {};
-  for (const [k, v] of Object.entries(s.topicos || {})) {
-    const novo = t(k);
-    if (!novo || !v || typeof v !== 'object') continue;
-    topicos[novo] = topicos[novo] ? mesclarProgresso(normTopico(topicos[novo]), normTopico(v)) : v;
-  }
-  const mover = x => (x && typeof x === 'object' ? { ...x, materiaId: m(x.materiaId), topicoId: t(x.topicoId) } : x);
-  return {
-    ...s, versao: 2,
-    perfil: { ...(s.perfil || {}), editalId: 'prf', editais: ['prf'] },
-    pesos: Object.fromEntries(Object.entries(s.pesos || {}).map(([k, v]) => [m(k), v]).filter(([k]) => k)), topicos,
-    sessoes: (s.sessoes || []).map(mover), erros: (s.erros || []).map(mover),
-    simulados: (s.simulados || []).map(x => (x && typeof x === 'object' ? {
-      ...x, editalId: 'prf', itens: Object.fromEntries(Object.entries(x.itens || {}).map(([k, v]) => [m(k), v])),
-    } : x)),
-    cronometro: mover(s.cronometro), fimSessao: mover(s.fimSessao),
-  };
 }
 
 const _data = v => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : '');
@@ -251,7 +241,6 @@ function normTopico(t) {
 
 /* Garante que os dados (inclusive de um backup importado) têm o formato certo e só valores seguros. */
 function normalizar(s) {
-  if (s.versao === 1) s = migrarV1(s);
   const E = estadoInicial();
   E.editaisProprios = _lista(s.editaisProprios).filter(p => /^u-[a-z0-9]+$/.test(p.id || '')).slice(0, 20).map(p => ({
     id: p.id, nome: _txt(p.nome, 120) || 'Meu edital', curto: _txt(p.curto, 20) || _txt(p.nome, 20) || 'Edital',
@@ -278,10 +267,10 @@ function normalizar(s) {
   const eds = editaisDisponiveis(E);
   const p = s.perfil || {};
   const seguidos = (Array.isArray(p.editais) ? p.editais : []).filter(id => eds[id]);
-  const editais = [...new Set(seguidos.length ? seguidos : ['prf'])];
+  const editais = [...new Set(seguidos.length ? seguidos : ['pf'])];
   E.perfil = {
     nome: _txt(p.nome, 80), editais, editalId: editais.includes(p.editalId) ? p.editalId : editais[0], dataProva: _data(p.dataProva),
-    metaHoras: _num(p.metaHoras, 0, 100) || 15, fonte: typeof p.fonte === 'string' ? p.fonte.slice(0, 40) : '', tema: ['claro', 'escuro'].includes(p.tema) ? p.tema : '', fundo: p.fundo !== false,
+    metaHoras: _num(p.metaHoras, 0, 100) || 15, fonte: typeof p.fonte === 'string' ? p.fonte.slice(0, 40) : '', iniciado: !!p.iniciado, tema: ['claro', 'escuro'].includes(p.tema) ? p.tema : '', fundo: p.fundo !== false,
   };
   for (const [k, v] of Object.entries(s.pesos || {})) if (_idOk(k)) E.pesos[k] = _num(v, 0, 200);
   for (const [k, t] of Object.entries(s.topicos || {})) if (_idOk(k) && t && typeof t === 'object') E.topicos[k] = normTopico(t);
@@ -298,7 +287,7 @@ function normalizar(s) {
     const itens = {};
     for (const [k, v] of Object.entries(x.itens || {})) if (v && _idOk(k)) itens[k] = { c: _num(v.c, 0, 500), e: _num(v.e, 0, 500) };
     return {
-      id: _uidOk(x.id), editalId: eds[x.editalId] ? x.editalId : 'prf', nome: _txt(x.nome, 120), data: x.data,
+      id: _uidOk(x.id), editalId: eds[x.editalId] ? x.editalId : editais[0], nome: _txt(x.nome, 120), data: x.data,
       corte: x.corte == null || x.corte === '' ? null : +x.corte || 0, itens,
     };
   });

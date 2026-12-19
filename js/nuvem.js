@@ -1,14 +1,14 @@
 'use strict';
 /* Login com Google e backup na nuvem — igual ao app de finanças: Firebase (plano grátis).
-   Os dados de estudo ficam em usuarios/{seu id}/estudos/dados, separados das finanças.
+   Os dados de estudo ficam em usuarios/{seu id}/estudos/v3, separados das finanças.
    Só você lê e escreve os seus (login com Google + regras do Firestore).
    firebase-config.js só diz qual projeto usar; não é senha. */
-const NUVEM = { CHAVE_SYNC: 'rumo-ultimo-sync', FB_VERSAO: '12.6.0' };
+const NUVEM = { CHAVE_SYNC: 'rumo-ultimo-sync-v3', FB_VERSAO: '12.6.0' };
 
 const Nuvem = (() => {
   let fb = null, usuarioAtual = null, ouvinte = null, aoMudar = null;
   let resolverPronto; const pronto = new Promise(r => { resolverPronto = r; });
-  const caminho = () => fb.fsM.doc(fb.db, 'usuarios', usuarioAtual.uid, 'estudos', 'dados');
+  const caminho = () => fb.fsM.doc(fb.db, 'usuarios', usuarioAtual.uid, 'estudos', 'v3');
 
   async function iniciar() {
     if (!window.FIREBASE_CONFIG) { resolverPronto(); return; }
