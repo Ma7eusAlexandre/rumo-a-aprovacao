@@ -1,4 +1,5 @@
 'use strict';
+const VERSAO_APP = '18/12 — matérias da planilha';
 /* Telas e interações. Cada tela é uma função que devolve HTML; os cliques são tratados por data-acao. */
 
 let E = carregar();
@@ -821,7 +822,7 @@ TELAS.config = () => {
     <div class="acoes"><button class="btn" data-acao="exportar">⬇️ Baixar backup</button>
     <label class="btn" style="flex-direction:row;color:var(--texto)">⬆️ Restaurar backup<input type="file" accept=".json,application/json" data-acao="importar" hidden></label></div></div>
   <div class="card"><h2>Zona de perigo</h2><button class="btn perigo" data-acao="zerar">Apagar todos os meus dados</button></div>
-  <p class="suave peq">Versão de teste · ${E.sessoes.length} sessões · ${E.erros.length} erros · ${E.simulados.length} simulados</p>`;
+  <p class="suave peq">Versão ${VERSAO_APP} · ${E.sessoes.length} sessões · ${E.erros.length} erros · ${E.simulados.length} simulados</p>`;
 };
 
 /* ============================ AÇÕES ============================ */
@@ -1178,7 +1179,15 @@ function aplicarFonte(nome) {
 // App instalável (PWA)
 window.pedidoInstalar = null;
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); window.pedidoInstalar = e; if (rota().nome === 'config') render(); });
-if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+// Atualização: procura versão nova ao abrir e ao voltar para o app; quando chega, recarrega sozinho.
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  const tinhaControle = !!navigator.serviceWorker.controller;
+  let recarregou = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (tinhaControle && !recarregou) { recarregou = true; location.reload(); } });
+  addEventListener('load', () => navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+  }).catch(() => {}));
+}
 
 atualizarBadge();
 render();
